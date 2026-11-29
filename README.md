@@ -1,79 +1,101 @@
 # TextCopy
 
-TextCopy is a Windows tray app that automatically saves **submitted prompts** from
-**Codex Desktop** and the **Code tab of Claude Desktop** as Markdown notes.
+TextCopy is a Windows tray app that appends **submitted prompts** from **Codex Desktop**
+and the **Code tab of Claude Desktop** to an **existing daily Markdown note**.
 
-There are no capture hotkeys, keyboard hooks, invisible markers, clipboard changes,
-or simulated editor shortcuts. TextCopy tails the local conversation records that
-the apps already write. It does not need either app to be focused or visible.
+Create your daily note using your usual phone button or Obsidian workflow. TextCopy
+adds each submitted prompt to the bottom of that note, separated by a blank line,
+`---`, and another blank line. It never creates notes, fills out a template, or
+creates an entry for a day without a matching daily note.
 
 ## Use
 
 1. Download `textcopy.exe` from [Releases](https://github.com/neuronsarealsocool/TextCopy/releases).
-2. Run it. In Settings, choose your Obsidian note folder (or any existing folder).
-3. Submit a prompt in Codex Desktop or Claude Desktop's Code tab.
-4. TextCopy creates one `.md` note containing the prompt, app, timestamp, and session ID.
+2. Run it and choose the folder containing your daily notes in Settings.
+3. Create today's note using your normal workflow, then submit prompts in either app.
 
 Right-click the tray icon for **Settings**, **Open notes folder**, **Pause capture**,
 and **Quit**. Green means watching, gray means paused, and amber indicates a problem.
-Settings and status remain available without any hotkey.
+There are no hotkeys, keyboard hooks, clipboard operations, or simulated editor shortcuts.
 
-Only newly submitted prompts are collected on the first launch. Existing chat history
-is left alone. On subsequent launches TextCopy resumes from saved positions, including
-submissions made while it was stopped. Repeated submissions of identical text each
-get their own note, while the same recorded message is never exported twice.
+## Finding the right daily note
 
-Drafts, assistant answers, tool output, injected environment instructions, and subagent
-messages are excluded. This version supports **local Code sessions** in Claude Desktop;
-regular Claude chats, remote/cloud Code sessions, browsers, CLI sessions, and IDE
-extensions are not captured. TextCopy relies on the apps' current local JSONL schemas.
-If an app changes its schema or stops writing a local transcript, capture may need an update.
+TextCopy matches the **local submission date** against the first nonblank line after
+the note's YAML frontmatter. It also checks the `#thino/multi` marker near the top of
+the body and the frontmatter's `created` timestamp. For example:
 
-## Notes and templates
+```markdown
+---
+created: 2026-11-29T16:14
+updated: 2026-11-29T16:21
+edited_seconds: 30
+---
+29-11-2026
 
-The built-in template creates Obsidian frontmatter followed by the full prompt, with
-line breaks, code blocks, and Unicode preserved. It adds no publishing directive and
-does not publish to a blog. Each note uses a Windows-safe timestamp/app/ID filename.
+#thino/multi
 
-To use your own Markdown template, select a UTF-8 `.md` file in Settings. It must
-contain `{{prompt}}`. Available placeholders:
+Your existing template text...
 
-| Placeholder | Value |
-| --- | --- |
-| `{{prompt}}` | Full submitted prompt |
-| `{{app}}` | Codex Desktop or Claude Code |
-| `{{timestamp}}` | Local submission time with UTC offset |
-| `{{date}}`, `{{time}}` | Local date and time |
-| `{{title}}`, `{{title_yaml}}` | First prompt line, plain or YAML-quoted |
-| `{{session_id}}`, `{{session_id_yaml}}` | Session ID, plain or YAML-quoted |
-| `{{prompt_id}}` | Message ID |
-| `{{cwd}}` | Source project's folder |
+---
+```
 
-See `prompt-template.md` for an example. Placeholders inside a prompt are not expanded.
-Obsidian Templater scripts are not executed. A small HTML comment identifies each note
-for crash recovery; leave it in place until the pending write has been acknowledged.
+File names can be arbitrary. Modification time is not used to choose the day.
+If several notes match, TextCopy uses the most recently **created** eligible note.
+Equal creation times use the highest trailing filename number, then filename.
+A note created after a prompt was submitted is not eligible for that prompt.
 
-## Local settings and recovery
+If no matching note exists, that prompt is skipped permanently. Creating a note
+later does not import earlier skipped prompts. Subsequent prompts can be appended
+once the note exists. The submission's local day is used even when processing
+resumes after midnight.
 
-Settings, file positions, a durable pending-note queue, and rotating diagnostic logs
-live in `%LOCALAPPDATA%\TextCopy`. Default transcript locations are:
+## Appending and recovery
 
-- Codex: `%USERPROFILE%\.codex\sessions` (or `CODEX_HOME\sessions`).
-- Claude Code: `%USERPROFILE%\.claude\projects` (or `CLAUDE_CONFIG_DIR\projects`).
+Only the original prompt text is appended, without an app heading or new frontmatter.
+Line breaks, code blocks, and Unicode are preserved. The final divider in the phone
+template is reused for the first prompt when present. Existing frontmatter, links,
+checklists, word-count text, and other content are not rewritten by TextCopy.
 
-`config.json` allows `codex_root` and `claude_root` overrides. It also stores `output_dir`,
-`template_path`, `codex_enabled`, `claude_enabled`, and `notify`.
+A small invisible HTML comment identifies each appended prompt to prevent duplicate
+appends after a crash. The note is locked against concurrent writes during the append.
+Saved append intents allow an interrupted partial write to finish after a restart.
+If conflicting manual changes prevent safe recovery, TextCopy preserves the note and
+keeps that prompt pending for review instead of overwriting the conflict.
 
-If the output drive is disconnected, pending prompts remain in the local queue and
-are retried. Pending notes retain their original destination when settings change.
-Existing user notes are never overwritten. A missing/invalid template leaves the
-transcript position unchanged so it can be retried after the template is fixed.
-Paused or disabled sources are advanced without collecting their prompts; they are
-not imported when capture resumes. Pause takes effect when the watcher processes
-the tray command (normally within one second).
+The first launch skips old conversation history. Subsequent launches resume from saved
+transcript positions, including prompts submitted while TextCopy was stopped, provided
+an eligible note was already created by their submission time. Repeated submissions of
+identical text each count as separate prompts; replaying the same recorded ID does not.
 
-Keep TextCopy running to collect submissions continuously. It does not add itself
-to Windows startup. App updates do not erase its saved state.
+If the folder is offline, prompts are queued locally and eligibility is checked when
+it returns. A deleted target is never recreated. Paused and disabled sources are
+advanced without collecting prompts and are not replayed on resume.
+
+## Supported sources and settings
+
+TextCopy reads the local JSONL conversation records the apps already write. Drafts,
+assistant replies, tool output, injected context, and subagent messages are excluded.
+Only **local Code sessions** in Claude Desktop are supported. Regular Claude chats,
+remote/cloud sessions, command-line clients, and IDE extensions are excluded.
+The adapters may need an update if an app changes its local transcript format.
+
+Settings, transcript positions, append intents, and diagnostic logs live in
+`%LOCALAPPDATA%\TextCopy`. `config.json` stores `output_dir`, `daily_marker`
+(default `#thino/multi`), `codex_enabled`, `claude_enabled`, and `notify`.
+
+- Codex records default to `%USERPROFILE%\.codex\sessions` or `CODEX_HOME\sessions`.
+- Claude records default to `%USERPROFILE%\.claude\projects` or `CLAUDE_CONFIG_DIR\projects`.
+- `codex_root` and `claude_root` in config can override those locations.
+
+The app does not add itself to Windows startup. It does not itself publish notes.
+
+## Upgrade from 0.00004
+
+Quit the previous version and replace its executable. Settings and transcript positions
+are retained. Previously exported individual notes are left alone and are not appended
+again. Legacy individual-note queue entries remain in the old `notes` SQLite table for
+manual recovery; this version never creates those old standalone-note destinations.
+The former custom-template setting is ignored because notes are now created externally.
 
 ## Develop and build
 
@@ -86,14 +108,6 @@ python textcopy.py --settings
 python -m PyInstaller --noconfirm --onefile --windowed --name textcopy textcopy.py
 ```
 
-The executable is written to `dist/textcopy.exe`. Optional command-line arguments:
-
-- `--settings`: open Settings immediately.
-- `--diagnose`: write `%LOCALAPPDATA%\TextCopy\diagnostics.json` without capturing.
-- `--data-dir PATH`: use a separate settings/state directory.
-- `--output-dir PATH`: override the destination for this run.
-- `--watch`: run the watcher without a tray (development use).
-- `--version`: print the version when a console is available.
-
-Do not run the old hotkey-based executable alongside this version. Quit it before
-replacing it. The release contains no personal folder configuration or transcripts.
+Build output: `dist/textcopy.exe`. Optional arguments: `--settings`, `--diagnose`,
+`--data-dir PATH`, `--output-dir PATH`, `--watch` (no tray), and `--version`.
+`--diagnose` writes `diagnostics.json` to the state directory without collecting prompts.

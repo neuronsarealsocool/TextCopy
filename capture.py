@@ -9,22 +9,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import contextmanager
 
-VERSION = "0.00004"
+VERSION = "0.00005"
 LOG = logging.getLogger(__name__)
-DEFAULT_TEMPLATE = """---
-title: {{title_yaml}}
-date: {{timestamp}}
-app: {{app}}
-session: {{session_id_yaml}}
-tags:
-  - ai-prompts
----
-
-# {{title}}
-
-{{prompt}}
-"""
 
 
 def data_directory():
@@ -34,7 +22,7 @@ def data_directory():
 @dataclass
 class Config:
     output_dir: Path = field(default_factory=lambda: Path.home() / "Documents/TextCopy")
-    template_path: str = ""
+    daily_marker: str = "#thino/multi"
     codex_enabled: bool = True
     claude_enabled: bool = True
     notify: bool = True
@@ -50,7 +38,9 @@ class Config:
             if not value:
                 raise ValueError(f"{name.replace('_', ' ')} cannot be empty.")
             clean[name] = Path(os.path.expandvars(value)).expanduser().absolute()
-        clean["template_path"] = str(clean["template_path"]).strip()
+        clean["daily_marker"] = str(clean["daily_marker"]).strip()
+        if not clean["daily_marker"]:
+            raise ValueError("The daily note marker cannot be empty.")
         for name in ("codex_enabled", "claude_enabled", "notify"):
             if not isinstance(clean[name], bool):
                 raise ValueError(f"{name} must be true or false.")
@@ -59,14 +49,6 @@ class Config:
     def to_dict(self):
         return {key: str(value) if isinstance(value, Path) else value
                 for key, value in self.__dict__.items()}
-
-    def read_template(self):
-        template = (Path(self.template_path).expanduser().read_text(encoding="utf-8-sig")
-                    if self.template_path else DEFAULT_TEMPLATE)
-        if not re.search(r"\{\{\s*prompt\s*\}\}", template):
-            raise ValueError("The Markdown template must contain {{prompt}}.")
-        return template
-
 
 def load_config(directory):
     path = directory / "config.json"
@@ -190,17 +172,88 @@ def claude_prompt(row):
                   text, str(row.get("cwd", "")))
 
 
-def render_note(prompt, template):
-    local = prompt.timestamp.astimezone()
-    title = next((line.strip().lstrip("# ") for line in prompt.text.splitlines() if line.strip()), "Prompt")[:100]
-    title = re.sub(r"[\x00-\x1f]", " ", title)
-    values = {"prompt": prompt.text, "app": prompt.app, "timestamp": local.isoformat(timespec="seconds"),
-              "date": local.strftime("%Y-%m-%d"), "time": local.strftime("%H:%M:%S"),
-              "session_id": prompt.session_id, "prompt_id": prompt.message_id, "cwd": prompt.cwd,
-              "title": title, "title_yaml": json.dumps(title, ensure_ascii=False),
-              "session_id_yaml": json.dumps(prompt.session_id, ensure_ascii=False)}
-    rendered = re.sub(r"\{\{\s*(\w+)\s*\}\}", lambda m: values.get(m[1], m[0]), template)
-    return rendered.rstrip("\r\n") + f"\n\n<!-- textcopy:{prompt.key} -->\n"
+def daily_note_created(header, timestamp, marker):
+    """Match the date at the start of the body, never quoted dates in prompts."""
+    text = header.decode("utf-8-sig", errors="replace")
+    lines = text.splitlines()
+    frontmatter = []
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        if end is None:
+            return None
+        frontmatter, lines = lines[1:end], lines[end + 1:]
+    nonempty = [line.strip() for line in lines if line.strip()]
+    expected = timestamp.astimezone().strftime("%d-%m-%Y")
+    if not nonempty or nonempty[0] != expected or marker not in nonempty[:8]:
+        return None
+    # The phone template's created field distinguishes multiple notes for a day
+    # and prevents delayed records from being added to a note created afterwards.
+    created_text = next((line.split(":", 1)[1].strip().strip("\"'") for line in frontmatter
+                         if re.match(r"^created\s*:", line)), "")
+    if not created_text:
+        return None
+    try:
+        created = datetime.fromisoformat(created_text.replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return None
+    return created if created <= timestamp else None
+
+
+def find_daily_note(directory, timestamp, marker):
+    if not directory.is_dir():
+        raise OSError("Daily notes folder is unavailable")
+    matches = []
+    for path in directory.glob("*.md"):
+        try:
+            with path.open("rb") as stream:
+                header = stream.read(8192)
+            created = daily_note_created(header, timestamp, marker)
+        except FileNotFoundError:
+            continue
+        except UnicodeError:
+            continue
+        if created:
+            # Stable across edits and appends; never choose by modification time.
+            number = re.search(r"(\d+)$", path.stem)
+            matches.append((created, int(number[1]) if number else -1, path.name, path))
+    return max(matches)[3] if matches else None
+
+
+@contextmanager
+def locked_note(path):
+    """Open an EXISTING note and deny concurrent writes/deletes during the append."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                      ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        handle = kernel.CreateFileW(str(path), 0xC0000000, 1, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+        except Exception:
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel.CloseHandle(handle)
+            raise
+        with os.fdopen(descriptor, "r+b") as stream:
+            yield stream
+    else:
+        import fcntl
+        with path.open("r+b") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield stream
+
+
+def append_chunk(existing, text, key):
+    newline = b"\r\n" if b"\r\n" in existing else b"\n"
+    spacing = b"" if existing.endswith(newline * 2) else newline if existing.endswith(newline) else newline * 2
+    # The phone template already ends in a divider; reuse it for the first prompt.
+    divider = b"" if existing.rstrip().endswith(b"\n---") else b"---" + newline * 2
+    prompt = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", newline.decode())
+    return spacing + divider + prompt.encode("utf-8") + newline * 2 + f"<!-- textcopy:{key} -->".encode() + newline
 
 
 class Monitor:
@@ -219,6 +272,10 @@ class Monitor:
                 path TEXT PRIMARY KEY, offset INTEGER NOT NULL, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notes (
                 id TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS daily_appends (
+                id TEXT PRIMARY KEY, submitted TEXT NOT NULL, target TEXT NOT NULL,
+                body TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+                before_size INTEGER, before_hash TEXT, chunk BLOB);
         """)
         started = self.db.execute("SELECT value FROM settings WHERE key='started'").fetchone()
         if started:
@@ -250,14 +307,60 @@ class Monitor:
                 yield "claude", path
 
     def queue_prompt(self, prompt):
-        if self.db.execute("SELECT 1 FROM notes WHERE id=?", (prompt.key,)).fetchone():
+        if (self.db.execute("SELECT 1 FROM notes WHERE id=?", (prompt.key,)).fetchone()
+                or self.db.execute("SELECT 1 FROM daily_appends WHERE id=?", (prompt.key,)).fetchone()):
             return
-        template = self.config.read_template()
-        app = "Codex" if prompt.app == "Codex Desktop" else "Claude"
-        stamp = prompt.timestamp.astimezone().strftime("%Y-%m-%d %H%M%S")
-        target = self.config.output_dir / f"{stamp} {app} {prompt.key[:16]}.md"
-        self.db.execute("INSERT INTO notes (id, target, body) VALUES (?, ?, ?)",
-                        (prompt.key, str(target), render_note(prompt, template)))
+        target, saved, reason = "", 0, ""
+        try:
+            found = find_daily_note(self.config.output_dir, prompt.timestamp, self.config.daily_marker)
+            if found:
+                target = str(found)
+            else:
+                saved, reason = 2, "No existing daily note for " + prompt.timestamp.astimezone().date().isoformat()
+        except OSError:
+            pass  # Offline folder: retain the prompt until eligibility can be checked.
+        self.db.execute("INSERT INTO daily_appends (id, submitted, target, body, saved, reason) VALUES (?, ?, ?, ?, ?, ?)",
+                        (prompt.key, prompt.timestamp.astimezone(timezone.utc).isoformat(), target,
+                         "" if saved else prompt.text, saved, reason))
+
+    def skip(self, key, reason):
+        with self.db:
+            self.db.execute("UPDATE daily_appends SET saved=2, body='', chunk=NULL, reason=? WHERE id=?", (reason, key))
+
+    def append_existing(self, key, target, text, timestamp):
+        with locked_note(target) as stream:
+            existing = stream.read()
+            if f"<!-- textcopy:{key} -->".encode() in existing:
+                return True
+            if not daily_note_created(existing[:8192], timestamp, self.config.daily_marker):
+                self.skip(key, "Daily note no longer matches the submission date")
+                return False
+            size, digest, chunk = self.db.execute(
+                "SELECT before_size, before_hash, chunk FROM daily_appends WHERE id=?", (key,)).fetchone()
+            if size is None:
+                size, digest = len(existing), hashlib.sha256(existing).hexdigest()
+                chunk = append_chunk(existing, text, key)
+                # Persist the append intent before touching the user's note.
+                with self.db:
+                    self.db.execute("UPDATE daily_appends SET before_size=?, before_hash=?, chunk=? WHERE id=?",
+                                    (size, digest, chunk, key))
+                written = 0
+            else:
+                tail = existing[size:]
+                if (len(existing) < size or hashlib.sha256(existing[:size]).hexdigest() != digest
+                        or len(tail) > len(chunk) or tail != chunk[:len(tail)]):
+                    raise OSError("Note changed during an incomplete append; preserved for review")
+                written = len(tail)
+            stream.seek(0, os.SEEK_END)
+            remainder = memoryview(chunk)[written:]
+            while remainder:
+                count = stream.write(remainder)
+                if not count:
+                    raise OSError("Could not finish appending the prompt")
+                remainder = remainder[count:]
+            stream.flush()
+            os.fsync(stream.fileno())
+            return True
 
     def consume(self, source, path):
         stat = path.stat()
@@ -296,31 +399,30 @@ class Monitor:
 
     def deliver(self):
         errors = []
-        for key, target_text, body in self.db.execute(
-                "SELECT id, target, body FROM notes WHERE saved=0 ORDER BY rowid LIMIT 100").fetchall():
-            target = Path(target_text)
-            temporary = target.with_suffix(".md.textcopy-pending")
+        for key, submitted, target_text, body in self.db.execute(
+                "SELECT id, submitted, target, body FROM daily_appends WHERE saved=0 ORDER BY submitted, rowid LIMIT 100").fetchall():
+            target = Path(target_text) if target_text else None
             try:
-                if not target.parent.is_dir():
-                    raise OSError("Notes folder is unavailable")
-                if target.exists():
-                    if f"<!-- textcopy:{key} -->" not in target.read_text(encoding="utf-8"):
-                        raise OSError("A different note already uses this filename")
-                else:
-                    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
-                        stream.write(body)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    if os.name == "nt":
-                        temporary.rename(target)  # Atomic; never overwrites on Windows.
-                    else:
-                        os.link(temporary, target)
-                        temporary.unlink()
+                timestamp = parse_time(submitted)
+                if target is None:
+                    target = find_daily_note(self.config.output_dir, timestamp, self.config.daily_marker)
+                    if target is None:
+                        self.skip(key, "No existing daily note for " + timestamp.astimezone().date().isoformat())
+                        continue
+                    with self.db:
+                        self.db.execute("UPDATE daily_appends SET target=? WHERE id=?", (str(target), key))
+                if not self.append_existing(key, target, body, timestamp):
+                    continue
                 with self.db:
-                    self.db.execute("UPDATE notes SET saved=1, body='' WHERE id=?", (key,))
+                    self.db.execute("UPDATE daily_appends SET saved=1, body='', chunk=NULL WHERE id=?", (key,))
                 self.emit(("saved", target))
+            except FileNotFoundError:
+                if target and target.parent.is_dir():
+                    self.skip(key, "Daily note was removed; no replacement created")
+                else:
+                    errors.append("Daily notes folder is unavailable; will retry")
             except (OSError, UnicodeError) as error:
-                errors.append(f"{target.parent}: {error}")
+                errors.append(str(error))
         return errors
 
     def poll(self):
@@ -330,9 +432,9 @@ class Monitor:
                 self.consume(source, path)
             except (OSError, ValueError) as error:
                 LOG.warning("Cannot read transcript %s: %s", path, error)
-                errors.append("Cannot read a transcript or template; will retry.")
+                errors.append("Cannot read a transcript or daily note; will retry.")
         errors.extend(self.deliver())
-        pending = self.db.execute("SELECT COUNT(*) FROM notes WHERE saved=0").fetchone()[0]
+        pending = self.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=0").fetchone()[0]
         if errors:
             status = ("error", f"{pending} pending; will retry. {errors[0]}")
         else:

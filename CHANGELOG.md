@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.00005
+
+- Append submitted prompts to an existing daily note instead of creating individual notes.
+- Match the date at the start of the note body, its daily marker, and its creation timestamp.
+- Skip prompts when no eligible daily note exists; never create or recreate a note.
+- Separate prompts with `---` and preserve all existing content and frontmatter.
+- Lock notes while appending and recover interrupted appends without duplicates.
+- Retain previous capture positions and leave existing individual notes untouched.
+- Remove custom-template controls because daily notes are created by the user's own workflow.
+
 ## 0.00004
 
 - Replace the F9 capture workflow with automatic submitted-prompt capture from

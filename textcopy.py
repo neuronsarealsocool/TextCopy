@@ -1,4 +1,4 @@
-"""Automatically save submitted Codex Desktop and Claude Code prompts to Markdown."""
+"""Append submitted Codex Desktop and Claude Code prompts to existing daily notes."""
 
 import argparse
 import ctypes
@@ -57,17 +57,15 @@ class TrayApp:
         self.status = tk.StringVar(value="Starting prompt watcher…")
         frame = ttk.Frame(self.root, padding=18)
         frame.grid(sticky="nsew")
-        ttk.Label(frame, text="Save submitted prompts to Markdown", font=("Segoe UI", 12, "bold")).grid(
+        ttk.Label(frame, text="Append submitted prompts to daily notes", font=("Segoe UI", 12, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 14))
-        ttk.Label(frame, text="Obsidian / output folder").grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Label(frame, text="Existing daily notes folder").grid(row=1, column=0, columnspan=3, sticky="w")
         self.output = tk.StringVar(value=str(config.output_dir))
         ttk.Entry(frame, textvariable=self.output, width=65).grid(row=2, column=0, columnspan=2, sticky="ew")
         ttk.Button(frame, text="Browse…", command=self.browse_output).grid(row=2, column=2, padx=(8, 0))
-        ttk.Label(frame, text="Markdown template (optional; must contain {{prompt}})").grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(14, 0))
-        self.template = tk.StringVar(value=config.template_path)
-        ttk.Entry(frame, textvariable=self.template, width=65).grid(row=4, column=0, columnspan=2, sticky="ew")
-        ttk.Button(frame, text="Browse…", command=self.browse_template).grid(row=4, column=2, padx=(8, 0))
+        ttk.Label(frame, text="Uses the date at the top of an existing note and its " + config.daily_marker + " marker.\n"
+                  "Prompts are skipped on days without a note. Entries are separated by ---.",
+                  wraplength=530).grid(row=3, column=0, columnspan=3, sticky="w", pady=(14, 0))
         self.codex = tk.BooleanVar(value=config.codex_enabled)
         self.claude = tk.BooleanVar(value=config.claude_enabled)
         self.notify = tk.BooleanVar(value=config.notify)
@@ -98,12 +96,6 @@ class TrayApp:
         if folder:
             self.output.set(folder)
 
-    def browse_template(self):
-        path = self.filedialog.askopenfilename(parent=self.root,
-            filetypes=[("Markdown templates", "*.md"), ("All files", "*.*")])
-        if path:
-            self.template.set(path)
-
     def open_folder(self):
         try:
             os.startfile(str(self.config.output_dir))
@@ -113,10 +105,10 @@ class TrayApp:
     def save_settings(self):
         try:
             cfg = Config.from_dict({**self.config.to_dict(), "output_dir": self.output.get(),
-                "template_path": self.template.get(), "codex_enabled": self.codex.get(),
+                "codex_enabled": self.codex.get(),
                 "claude_enabled": self.claude.get(), "notify": self.notify.get()})
-            cfg.read_template()
-            cfg.output_dir.mkdir(parents=True, exist_ok=True)
+            if not cfg.output_dir.is_dir():
+                raise ValueError("Choose an existing daily notes folder.")
             save_config(self.directory, cfg)
         except (ValueError, OSError) as error:
             self.messagebox.showerror("Cannot save settings", str(error), parent=self.root)
@@ -170,7 +162,7 @@ class TrayApp:
             elif kind == "saved":
                 self.status.set("Saved: " + value.name)
                 if self.config.notify:
-                    self.icon.notify("Saved a submitted prompt to " + value.name, "TextCopy")
+                    self.icon.notify("Appended a submitted prompt to " + value.name, "TextCopy")
             elif kind == "status":
                 self.icon.icon = self.images["paused" if self.paused else "watching"]
                 self.icon.title = "TextCopy — " + value
@@ -210,6 +202,7 @@ def main():
             cfg.output_dir = args.output_dir
         if args.diagnose:
             info = {"version": VERSION, "output_dir": str(cfg.output_dir),
+                    "behavior": "append_existing_daily_note", "daily_marker": cfg.daily_marker,
                     "output_available": cfg.output_dir.is_dir(),
                     "codex_root": str(cfg.codex_root), "claude_root": str(cfg.claude_root),
                     "codex_available": cfg.codex_root.is_dir(), "claude_available": cfg.claude_root.is_dir()}

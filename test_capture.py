@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from capture import Config, DEFAULT_TEMPLATE, Monitor, claude_prompt, codex_prompt, render_note
+from capture import Config, Monitor, append_chunk, claude_prompt, codex_prompt, daily_note_created, find_daily_note, locked_note
 
 NOW = datetime(2026, 11, 29, 5, 0, tzinfo=timezone.utc)
 META = {"id": "session-1", "originator": "Codex Desktop", "thread_source": "user", "source": "vscode"}
@@ -23,6 +25,15 @@ def claude(message="prompt-1", text="A submitted prompt", when=NOW):
     return {"type": "user", "entrypoint": "claude-desktop", "uuid": message,
             "sessionId": "session-1", "timestamp": when.isoformat(),
             "message": {"role": "user", "content": text}, "isSidechain": False}
+
+
+def daily_header(when=NOW, created=None):
+    created = created or when - timedelta(hours=1)
+    return ("---\ncreated: " + created.astimezone().isoformat(timespec="minutes") +
+            "\nupdated: unchanged\nedited_seconds: 30\n---\n" + when.astimezone().strftime("%d-%m-%Y") +
+            "\n\n#thino/multi\n\n- [ ] I created a daily song\n- [ ] I created a daily video of me\n\n"
+            "---\n\nhttps://dailymusiclistenings.mixa.site/Untitle_529\n\n---\n\n"
+            "Total number of words in this note: 181\n\n---\n\n")
 
 
 class ParserTests(unittest.TestCase):
@@ -45,24 +56,22 @@ class ParserTests(unittest.TestCase):
     def test_codex_excludes_injected_environment(self):
         row = codex(text="<environment_context>injected</environment_context>")
         row["payload"]["internal_chat_message_metadata_passthrough"] = {
-            "content_item_kinds": ["system.text"],
+            "content_item_kinds": ["environments.environment_context"],
             "content_item_metadata": [{"provenance": {"type": "system"}}]}
         self.assertIsNone(codex_prompt(row, META))
         del row["payload"]["internal_chat_message_metadata_passthrough"]
         self.assertIsNone(codex_prompt(row, META))
 
     def test_user_authored_environment_tag_is_preserved_with_provenance(self):
-        row = codex(text="<environment_context>my actual question</environment_context>")
-        self.assertIsNotNone(codex_prompt(row, META))
+        self.assertIsNotNone(codex_prompt(codex(text="<environment_context>my question</environment_context>"), META))
 
     def test_claude_accepts_text_and_attachment_blocks(self):
         row = claude(text=[{"type": "image", "source": {}}, {"type": "text", "text": "Describe this"}])
         self.assertEqual(claude_prompt(row).text, "Describe this")
 
     def test_claude_excludes_tool_results_even_when_mixed_with_text(self):
-        row = claude(text=[{"type": "tool_result", "content": "private output"},
-                           {"type": "text", "text": "injected context"}])
-        self.assertIsNone(claude_prompt(row))
+        self.assertIsNone(claude_prompt(claude(text=[{"type": "tool_result", "content": "private"},
+                                                    {"type": "text", "text": "injected"}])))
 
     def test_claude_excludes_cli_summaries_subagents_and_meta(self):
         for field, value in [("entrypoint", "cli"), ("isMeta", True), ("isSidechain", True),
@@ -78,14 +87,38 @@ class ParserTests(unittest.TestCase):
         for row in (claude(text=""), {**claude(), "uuid": None}, {**claude(), "timestamp": "bad"}):
             self.assertIsNone(claude_prompt(row))
 
-    def test_template_preserves_code_and_literal_placeholders(self):
-        prompt = claude_prompt(claude(text="A\n\n```md\n{{date}}\n```"))
-        note = render_note(prompt, "{{app}}\n{{prompt}}\n{{session_id}}")
-        self.assertIn("Claude Code\nA\n\n```md\n{{date}}\n```\nsession-1", note)
 
-    def test_yaml_title_is_quoted(self):
-        prompt = claude_prompt(claude(text='A: "quoted" title\n---\nbody'))
-        self.assertIn('title: "A: \\"quoted\\" title"', render_note(prompt, DEFAULT_TEMPLATE))
+class DailyNoteTests(unittest.TestCase):
+    def test_matches_body_date_and_template_marker(self):
+        self.assertIsNotNone(daily_note_created(daily_header().encode(), NOW, "#thino/multi"))
+
+    def test_wrong_day_quoted_date_and_missing_marker_do_not_match(self):
+        old = daily_header(NOW - timedelta(days=1)) + "\n" + NOW.astimezone().strftime("%d-%m-%Y")
+        for text in (old, daily_header().replace("#thino/multi", "#other"),
+                     "# A prompt\n" + daily_header()):
+            self.assertIsNone(daily_note_created(text.encode(), NOW, "#thino/multi"))
+
+    def test_note_created_after_submission_does_not_match(self):
+        self.assertIsNone(daily_note_created(daily_header(created=NOW + timedelta(hours=1)).encode(), NOW, "#thino/multi"))
+
+    def test_daily_date_uses_local_submission_date(self):
+        when = datetime(2026, 11, 28, 14, 30, tzinfo=timezone.utc)
+        self.assertIsNotNone(daily_note_created(daily_header(when).encode(), when, "#thino/multi"))
+
+    def test_separator_reuses_template_final_divider(self):
+        original = daily_header().encode()
+        result = original + append_chunk(original, "First\n{{date}}", "one")
+        result += append_chunk(result, "Second", "two")
+        self.assertTrue(result.startswith(original))
+        self.assertIn(b"---\n\nFirst\n{{date}}", result)
+        self.assertIn(b"<!-- textcopy:one -->\n\n---\n\nSecond", result)
+        self.assertNotIn(b"---\n\n---", result)
+
+    def test_crlf_is_preserved_and_no_frontmatter_is_rewritten(self):
+        original = daily_header().replace("\n", "\r\n").encode()
+        chunk = append_chunk(original, "Line one\nLine two 🦘", "key")
+        self.assertIn(b"Line one\r\nLine two", chunk)
+        self.assertTrue((original + chunk).startswith(original))
 
 
 class MonitorTests(unittest.TestCase):
@@ -97,8 +130,7 @@ class MonitorTests(unittest.TestCase):
                              claude_root=self.root / "claude")
         for path in (self.config.output_dir, self.config.codex_root, self.config.claude_root / "project"):
             path.mkdir(parents=True)
-        self.events = []
-        self.monitor = None
+        self.events, self.monitor = [], None
         self.addCleanup(self.close)
 
     def close(self):
@@ -110,6 +142,11 @@ class MonitorTests(unittest.TestCase):
         self.close()
         self.monitor = Monitor(self.root / "state", self.config, self.events.append, now=NOW)
 
+    def daily(self, name="Untitled_529.md", when=NOW, created=None):
+        path = self.config.output_dir / name
+        path.write_text(daily_header(when, created), encoding="utf-8", newline="")
+        return path
+
     def append(self, row, path=None, newline=True):
         path = path or self.config.claude_root / "project/session.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,37 +154,71 @@ class MonitorTests(unittest.TestCase):
             stream.write(json.dumps(row, ensure_ascii=False).encode("utf-8") + (b"\n" if newline else b""))
         return path
 
-    def notes(self):
-        return sorted(self.config.output_dir.glob("*.md"))
+    def saved(self):
+        return self.monitor.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=1").fetchone()[0]
 
-    def test_first_launch_skips_existing_history(self):
-        self.append(claude(when=NOW - timedelta(days=1)))
-        self.start()
-        self.monitor.poll()
-        self.assertEqual(self.notes(), [])
-        self.append(claude("next"))
-        self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
-
-    def test_both_desktop_sources_write_notes(self):
+    def test_both_sources_append_only_to_existing_daily_note(self):
+        note = self.daily()
+        original = note.read_bytes()
         self.start()
         path = self.config.codex_root / "2026/11/29/session.jsonl"
         self.append({"type": "session_meta", "payload": META}, path)
-        self.append(codex(), path)
-        self.append(claude())
+        self.append(codex(text="Codex text 🦘\n```python\npass\n```"), path)
+        self.append(claude(text="Claude text {{date}}"))
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 2)
-        self.assertTrue(any("Codex Desktop" in p.read_text(encoding="utf-8") for p in self.notes()))
-        self.assertTrue(any("Claude Code" in p.read_text(encoding="utf-8") for p in self.notes()))
+        self.assertEqual(self.saved(), 2)
+        self.assertEqual(len(list(self.config.output_dir.iterdir())), 1)
+        self.assertTrue(note.read_bytes().startswith(original))
+        text = note.read_text(encoding="utf-8")
+        self.assertIn("Codex text 🦘\n```python\npass\n```", text)
+        self.assertIn("\n\n---\n\nClaude text {{date}}", text)
 
-    def test_repeated_same_text_is_saved_for_each_submission(self):
+    def test_missing_daily_note_skips_and_never_creates_a_file(self):
         self.start()
-        self.append(claude("one"))
-        self.append(claude("two"))
+        self.append(claude())
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 2)
+        self.assertEqual(list(self.config.output_dir.iterdir()), [])
+        self.assertEqual(self.monitor.db.execute("SELECT saved FROM daily_appends").fetchone()[0], 2)
+        note = self.daily(created=NOW + timedelta(hours=1))
+        original = note.read_bytes()
+        self.monitor.poll()
+        self.assertEqual(note.read_bytes(), original)
 
-    def test_duplicate_record_and_restart_do_not_duplicate_notes(self):
+    def test_recently_modified_old_note_is_never_used(self):
+        old = self.daily("Untitled_528.md", NOW - timedelta(days=18))
+        original = old.read_bytes()
+        self.start()
+        self.append(claude())
+        self.monitor.poll()
+        self.assertEqual(old.read_bytes(), original)
+        self.assertEqual(self.saved(), 0)
+
+    def test_multiple_matching_notes_choose_latest_created_not_latest_modified(self):
+        old = self.daily("Untitled_1.md", created=NOW - timedelta(hours=2))
+        recent = self.daily("Untitled_2.md", created=NOW - timedelta(hours=1))
+        os.utime(old, (2_000_000_000, 2_000_000_000))
+        self.assertEqual(find_daily_note(self.config.output_dir, NOW, "#thino/multi"), recent)
+
+    def test_first_launch_skips_existing_history(self):
+        self.daily()
+        self.append(claude(when=NOW - timedelta(days=1)))
+        self.start()
+        self.monitor.poll()
+        self.assertEqual(self.saved(), 0)
+        self.append(claude("next"))
+        self.monitor.poll()
+        self.assertEqual(self.saved(), 1)
+
+    def test_identical_text_in_separate_submissions_is_appended_twice(self):
+        note = self.daily()
+        self.start()
+        self.append(claude("one", "Same text"))
+        self.append(claude("two", "Same text"))
+        self.monitor.poll()
+        self.assertEqual(note.read_text().count("Same text"), 2)
+
+    def test_duplicate_record_and_restart_do_not_duplicate_appends(self):
+        note = self.daily()
         self.start()
         self.append(claude())
         self.append(claude())
@@ -155,9 +226,11 @@ class MonitorTests(unittest.TestCase):
         self.start()
         self.append(claude())
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 1)
+        self.assertEqual(note.read_text().count("A submitted prompt"), 1)
 
     def test_restart_catches_prompts_submitted_while_stopped(self):
+        self.daily()
         self.start()
         self.append(claude("one"))
         self.monitor.poll()
@@ -165,78 +238,132 @@ class MonitorTests(unittest.TestCase):
         self.append(claude("two"))
         self.start()
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 2)
-
-    def test_newly_discovered_old_transcript_is_not_imported(self):
-        self.start()
-        self.append(claude(when=NOW - timedelta(days=1)))
-        self.monitor.poll()
-        self.assertEqual(self.notes(), [])
+        self.assertEqual(self.saved(), 2)
 
     def test_incomplete_record_waits_for_newline(self):
+        self.daily()
         self.start()
-        path = self.append(claude(text="🦘 pasted text"), newline=False)
+        path = self.append(claude(), newline=False)
         self.monitor.poll()
-        self.assertEqual(self.notes(), [])
+        self.assertEqual(self.saved(), 0)
         with path.open("ab") as stream:
             stream.write(b"\n")
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 1)
 
     def test_new_codex_header_can_arrive_in_parts(self):
+        self.daily()
         self.start()
         path = self.config.codex_root / "session.jsonl"
         path.write_bytes(b'{"type":"session_meta",')
         self.monitor.poll()
-        path.write_text(json.dumps({"type": "session_meta", "payload": META}) + "\n", encoding="utf-8")
+        path.write_text(json.dumps({"type": "session_meta", "payload": META}) + "\n")
         self.append(codex(), path)
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 1)
 
     def test_malformed_line_does_not_block_following_prompt(self):
+        self.daily()
         self.start()
         path = self.config.claude_root / "project/session.jsonl"
         path.write_bytes(b"not-json\n[]\n")
         self.append(claude(), path)
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 1)
 
-    def test_offline_notes_folder_is_durable_and_retried_after_restart(self):
+    def test_offline_folder_retries_existing_note_after_restart(self):
+        note = self.daily()
+        self.start()
+        offline = self.root / "offline"
+        self.config.output_dir.rename(offline)
+        self.append(claude())
+        self.monitor.poll()
+        self.assertEqual(self.saved(), 0)
+        self.start()
+        offline.rename(self.config.output_dir)
+        self.monitor.poll()
+        self.assertEqual(self.saved(), 1)
+        self.assertIn("A submitted prompt", note.read_text())
+
+    def test_offline_folder_does_not_backfill_to_note_created_later(self):
         self.config.output_dir.rmdir()
         self.start()
         self.append(claude())
         self.monitor.poll()
-        self.assertEqual(self.monitor.db.execute("SELECT saved FROM notes").fetchone()[0], 0)
-        self.start()
         self.config.output_dir.mkdir()
+        note = self.daily(created=NOW + timedelta(hours=1))
+        original = note.read_bytes()
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
-        self.assertEqual(self.monitor.db.execute("SELECT saved FROM notes").fetchone()[0], 1)
+        self.assertEqual(self.saved(), 0)
+        self.assertEqual(note.read_bytes(), original)
 
-    def test_different_existing_note_is_never_overwritten(self):
+    def test_removed_target_is_never_recreated(self):
+        note = self.daily()
         self.start()
         self.monitor.queue_prompt(claude_prompt(claude()))
         self.monitor.db.commit()
-        target = Path(self.monitor.db.execute("SELECT target FROM notes").fetchone()[0])
-        target.write_text("My existing note", encoding="utf-8")
+        note.unlink()
         self.monitor.poll()
-        self.assertEqual(target.read_text(encoding="utf-8"), "My existing note")
-        self.assertEqual(self.monitor.db.execute("SELECT saved FROM notes").fetchone()[0], 0)
+        self.assertFalse(note.exists())
+        self.assertEqual(self.saved(), 0)
 
-    def test_crash_after_file_write_before_commit_is_idempotent(self):
+    def test_crash_after_append_before_saved_commit_does_not_repeat(self):
+        note = self.daily()
         self.start()
         prompt = claude_prompt(claude())
         self.monitor.queue_prompt(prompt)
         self.monitor.db.commit()
-        target, body = self.monitor.db.execute("SELECT target, body FROM notes").fetchone()
-        Path(target).write_text(body + "\nMy later edit", encoding="utf-8")
+        self.monitor.append_existing(prompt.key, note, prompt.text, prompt.timestamp)
         self.start()
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
-        self.assertIn("My later edit", Path(target).read_text(encoding="utf-8"))
-        self.assertEqual(self.monitor.db.execute("SELECT saved FROM notes").fetchone()[0], 1)
+        self.assertEqual(note.read_text().count("A submitted prompt"), 1)
+        self.assertEqual(self.saved(), 1)
+
+    def test_partial_append_after_crash_is_completed_without_repetition(self):
+        note = self.daily()
+        original = note.read_bytes()
+        self.start()
+        prompt = claude_prompt(claude())
+        self.monitor.queue_prompt(prompt)
+        chunk = append_chunk(original, prompt.text, prompt.key)
+        with self.monitor.db:
+            self.monitor.db.execute("UPDATE daily_appends SET before_size=?, before_hash=?, chunk=? WHERE id=?",
+                (len(original), hashlib.sha256(original).hexdigest(), chunk, prompt.key))
+        with note.open("ab") as stream:
+            stream.write(chunk[:19])
+        self.start()
+        self.monitor.poll()
+        self.assertEqual(note.read_bytes(), original + chunk)
+        self.assertEqual(self.saved(), 1)
+
+    def test_conflicting_edit_after_partial_append_is_preserved(self):
+        note = self.daily()
+        original = note.read_bytes()
+        self.start()
+        prompt = claude_prompt(claude())
+        self.monitor.queue_prompt(prompt)
+        chunk = append_chunk(original, prompt.text, prompt.key)
+        with self.monitor.db:
+            self.monitor.db.execute("UPDATE daily_appends SET before_size=?, before_hash=?, chunk=? WHERE id=?",
+                (len(original), hashlib.sha256(original).hexdigest(), chunk, prompt.key))
+        with note.open("ab") as stream:
+            stream.write(b"My manual edit")
+        changed = note.read_bytes()
+        self.monitor.poll()
+        self.assertEqual(note.read_bytes(), changed)
+        self.assertEqual(self.saved(), 0)
+        self.assertTrue(any(event[0] == "error" for event in self.events))
+
+    @unittest.skipUnless(os.name == "nt", "Windows sharing semantics")
+    def test_open_note_is_locked_against_concurrent_writes(self):
+        note = self.daily()
+        with locked_note(note):
+            with self.assertRaises(PermissionError):
+                with note.open("ab") as stream:
+                    stream.write(b"blocked")
 
     def test_paused_and_disabled_sources_are_not_replayed(self):
+        self.daily()
         self.start()
         self.monitor.paused = True
         self.append(claude("paused"))
@@ -248,25 +375,17 @@ class MonitorTests(unittest.TestCase):
         self.config.claude_enabled = True
         self.append(claude("enabled"))
         self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 1)
 
-    def test_claude_subagent_files_are_not_watched(self):
+    def test_legacy_saved_individual_note_is_not_appended_again(self):
+        self.daily()
         self.start()
-        self.append(claude(), self.config.claude_root / "project/session/subagents/agent-1.jsonl")
-        self.monitor.poll()
-        self.assertEqual(self.notes(), [])
-
-    def test_invalid_template_does_not_lose_prompt(self):
-        self.start()
-        template = self.root / "template.md"
-        template.write_text("Forgot the prompt placeholder", encoding="utf-8")
-        self.config.template_path = str(template)
+        prompt = claude_prompt(claude())
+        with self.monitor.db:
+            self.monitor.db.execute("INSERT INTO notes VALUES (?, ?, '', 1)", (prompt.key, "old.md"))
         self.append(claude())
         self.monitor.poll()
-        self.assertEqual(self.notes(), [])
-        template.write_text("## {{app}}\n{{prompt}}", encoding="utf-8")
-        self.monitor.poll()
-        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(self.saved(), 0)
 
 
 if __name__ == "__main__":
