@@ -10,3 +10,8 @@ __pycache__/
 
 # Config (personal settings, created at runtime)
 config.json
+
+# Local development environments and capture state
+.venv/
+state.sqlite3*
+textcopy.log*

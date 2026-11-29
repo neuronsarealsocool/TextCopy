@@ -1,5 +1,3 @@
-keyboard
-pystray
-Pillow
-pyperclip
-pyinstaller
+pystray==0.19.5
+Pillow==12.2.0
+pyinstaller==6.19.0
