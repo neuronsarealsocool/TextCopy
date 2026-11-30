@@ -89,6 +89,28 @@ class ParserTests(unittest.TestCase):
 
 
 class DailyNoteTests(unittest.TestCase):
+    def test_iso_body_date_with_frontmatter(self):
+        text = daily_header().replace(NOW.astimezone().strftime("%d-%m-%Y"), NOW.astimezone().strftime("%Y-%m-%d"))
+        self.assertIsNotNone(daily_note_created(text.encode(), NOW, "#thino/multi"))
+
+    def test_both_body_date_formats_without_frontmatter(self):
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y"):
+            text = NOW.astimezone().strftime(fmt) + "\n\n#thino/multi\n\nMy existing note"
+            self.assertIsNotNone(daily_note_created(text.encode(), NOW, "#thino/multi", NOW - timedelta(hours=1)))
+
+    def test_headerless_note_created_later_is_ineligible(self):
+        text = NOW.astimezone().strftime("%Y-%m-%d") + "\n\n#thino/multi"
+        self.assertIsNone(daily_note_created(text.encode(), NOW, "#thino/multi", NOW + timedelta(hours=1)))
+
+    def test_explicit_future_creation_is_not_overridden_by_older_filesystem_time(self):
+        text = daily_header(created=NOW + timedelta(hours=1))
+        self.assertIsNone(daily_note_created(text.encode(), NOW, "#thino/multi", NOW - timedelta(hours=1)))
+
+    def test_headerless_wrong_day_and_quoted_dates_are_not_matches(self):
+        for text in ("2000-01-01\n\n#thino/multi\n\n" + NOW.astimezone().strftime("%Y-%m-%d"),
+                     "My prompt\n\n" + NOW.astimezone().strftime("%Y-%m-%d") + "\n\n#thino/multi"):
+            self.assertIsNone(daily_note_created(text.encode(), NOW, "#thino/multi", NOW - timedelta(hours=1)))
+
     def test_matches_body_date_and_template_marker(self):
         self.assertIsNotNone(daily_note_created(daily_header().encode(), NOW, "#thino/multi"))
 
@@ -172,6 +194,22 @@ class MonitorTests(unittest.TestCase):
         text = note.read_text(encoding="utf-8")
         self.assertIn("Codex text 🦘\n```python\npass\n```", text)
         self.assertIn("\n\n---\n\nClaude text {{date}}", text)
+
+    def test_headerless_iso_phone_note_accepts_both_sources(self):
+        when = datetime.now(timezone.utc) + timedelta(seconds=1)
+        note = self.config.output_dir / "Untitled_530.md"
+        original = (when.astimezone().strftime("%Y-%m-%d") +
+                    "\n\n#thino/multi\n\n- [ ] I created a daily song\n\n---\n\n").encode()
+        note.write_bytes(original)
+        self.start()
+        cpath = self.config.codex_root / "session.jsonl"
+        self.append({"type": "session_meta", "payload": META}, cpath)
+        self.append(codex("iso-codex", "ISO Codex prompt", when), cpath)
+        self.append(claude("iso-claude", "ISO Claude prompt", when))
+        self.monitor.poll()
+        self.assertEqual(self.saved(), 2)
+        self.assertTrue(note.read_bytes().startswith(original))
+        self.assertEqual(len(list(self.config.output_dir.iterdir())), 1)
 
     def test_missing_daily_note_skips_and_never_creates_a_file(self):
         self.start()

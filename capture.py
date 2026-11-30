@@ -11,7 +11,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 
-VERSION = "0.00005"
+VERSION = "0.00006"
 LOG = logging.getLogger(__name__)
 
 
@@ -172,7 +172,7 @@ def claude_prompt(row):
                   text, str(row.get("cwd", "")))
 
 
-def daily_note_created(header, timestamp, marker):
+def daily_note_created(header, timestamp, marker, fallback_created=None):
     """Match the date at the start of the body, never quoted dates in prompts."""
     text = header.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
@@ -183,20 +183,31 @@ def daily_note_created(header, timestamp, marker):
             return None
         frontmatter, lines = lines[1:end], lines[end + 1:]
     nonempty = [line.strip() for line in lines if line.strip()]
-    expected = timestamp.astimezone().strftime("%d-%m-%Y")
-    if not nonempty or nonempty[0] != expected or marker not in nonempty[:8]:
+    local = timestamp.astimezone()
+    expected = {local.strftime("%d-%m-%Y"), local.strftime("%Y-%m-%d")}
+    if not nonempty or nonempty[0] not in expected or marker not in nonempty[:8]:
         return None
-    # The phone template's created field distinguishes multiple notes for a day
-    # and prevents delayed records from being added to a note created afterwards.
+    # Frontmatter is optional: phone-created notes may only have a body date.
+    # Keep the existence-at-submission check using filesystem creation metadata.
     created_text = next((line.split(":", 1)[1].strip().strip("\"'") for line in frontmatter
                          if re.match(r"^created\s*:", line)), "")
-    if not created_text:
-        return None
-    try:
-        created = datetime.fromisoformat(created_text.replace("Z", "+00:00")).astimezone()
-    except ValueError:
+    created = fallback_created
+    if created_text:
+        try:
+            created = datetime.fromisoformat(created_text.replace("Z", "+00:00")).astimezone()
+        except ValueError:
+            pass
+    if created is None:
         return None
     return created if created <= timestamp else None
+
+
+def file_created(stat):
+    """Use birth time on Windows; modified time is a conservative fallback."""
+    birth = getattr(stat, "st_birthtime", None)
+    if birth is None:
+        birth = stat.st_ctime if os.name == "nt" else stat.st_mtime
+    return datetime.fromtimestamp(birth, timezone.utc)
 
 
 def find_daily_note(directory, timestamp, marker):
@@ -207,7 +218,7 @@ def find_daily_note(directory, timestamp, marker):
         try:
             with path.open("rb") as stream:
                 header = stream.read(8192)
-            created = daily_note_created(header, timestamp, marker)
+                created = daily_note_created(header, timestamp, marker, file_created(os.fstat(stream.fileno())))
         except FileNotFoundError:
             continue
         except UnicodeError:
@@ -319,6 +330,8 @@ class Monitor:
                 saved, reason = 2, "No existing daily note for " + prompt.timestamp.astimezone().date().isoformat()
         except OSError:
             pass  # Offline folder: retain the prompt until eligibility can be checked.
+        if saved == 2:
+            LOG.info("Skipped prompt: %s", reason)
         self.db.execute("INSERT INTO daily_appends (id, submitted, target, body, saved, reason) VALUES (?, ?, ?, ?, ?, ?)",
                         (prompt.key, prompt.timestamp.astimezone(timezone.utc).isoformat(), target,
                          "" if saved else prompt.text, saved, reason))
@@ -332,7 +345,8 @@ class Monitor:
             existing = stream.read()
             if f"<!-- textcopy:{key} -->".encode() in existing:
                 return True
-            if not daily_note_created(existing[:8192], timestamp, self.config.daily_marker):
+            if not daily_note_created(existing[:8192], timestamp, self.config.daily_marker,
+                                      file_created(os.fstat(stream.fileno()))):
                 self.skip(key, "Daily note no longer matches the submission date")
                 return False
             size, digest, chunk = self.db.execute(

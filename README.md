@@ -21,8 +21,8 @@ There are no hotkeys, keyboard hooks, clipboard operations, or simulated editor 
 ## Finding the right daily note
 
 TextCopy matches the **local submission date** against the first nonblank line after
-the note's YAML frontmatter. It also checks the `#thino/multi` marker near the top of
-the body and the frontmatter's `created` timestamp. For example:
+optional YAML frontmatter. Both `DD-MM-YYYY` and `YYYY-MM-DD` are accepted. It also
+checks the `#thino/multi` marker near the top of the body. For example:
 
 ```markdown
 ---
@@ -40,6 +40,10 @@ Your existing template text...
 ```
 
 File names can be arbitrary. Modification time is not used to choose the day.
+Frontmatter is optional: a note beginning with `2026-11-30` followed by
+`#thino/multi` is supported too. A valid frontmatter `created` timestamp is used
+when available; otherwise TextCopy uses the filesystem creation time. On filesystems
+without creation timestamps, last-modified time is used conservatively.
 If several notes match, TextCopy uses the most recently **created** eligible note.
 Equal creation times use the highest trailing filename number, then filename.
 A note created after a prompt was submitted is not eligible for that prompt.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.00006
+
+- Recognize daily notes using either DD-MM-YYYY or YYYY-MM-DD at the start of the body.
+- Support phone-created notes without YAML frontmatter or a `created` property.
+- Fall back to filesystem creation metadata while retaining the submission-time eligibility check.
+- Log missing-note skips to make capture diagnostics clearer.
+
 ## 0.00005
 
 - Append submitted prompts to an existing daily note instead of creating individual notes.
