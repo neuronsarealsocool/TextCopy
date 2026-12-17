@@ -15,6 +15,42 @@ import sys
 from capture import Config, Monitor, VERSION, data_directory, load_config, save_config
 
 
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def startup_command(directory):
+    args = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if pythonw.exists():
+            args[0] = str(pythonw)
+        args.append(str(Path(__file__).resolve()))
+    if directory.resolve() != data_directory().resolve():
+        args.extend(["--data-dir", str(directory.resolve())])
+    return subprocess.list2cmdline(args)
+
+
+def startup_value():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return winreg.QueryValueEx(key, "TextCopy")[0]
+    except FileNotFoundError:
+        return None
+
+
+def set_startup(directory, enabled):
+    import winreg
+    current = startup_value()
+    command = startup_command(directory)
+    if current == command and not enabled:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, "TextCopy")
+    elif enabled and current != command:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "TextCopy", 0, winreg.REG_SZ, command)
+
+
 class SingleInstance:
     def __init__(self, directory):
         self.handle = None
@@ -77,8 +113,8 @@ class TrayApp:
         ttk.Label(frame, text="Only submitted prompts. Drafts and assistant replies are excluded.").grid(
             row=8, column=0, columnspan=3, sticky="w", pady=(12, 4))
         ttk.Label(frame, textvariable=self.status, wraplength=530).grid(row=9, column=0, columnspan=3, sticky="w")
-        ttk.Button(frame, text="Save settings", command=self.save_settings).grid(row=15, column=2, pady=(14, 0))
-        ttk.Button(frame, text="Open notes folder", command=self.open_folder).grid(row=15, column=0, sticky="w", pady=(14, 0))
+        ttk.Button(frame, text="Save settings", command=self.save_settings).grid(row=17, column=2, pady=(14, 0))
+        ttk.Button(frame, text="Open notes folder", command=self.open_folder).grid(row=17, column=0, sticky="w", pady=(14, 0))
         self.clipboard = None
         self.clipboard_notify = tk.BooleanVar(value=config.clipboard_notify)
         self.copy_selection = tk.BooleanVar(value=config.copy_selection)
@@ -91,6 +127,11 @@ class TrayApp:
                         variable=self.copy_selection).grid(row=13, columnspan=3, sticky="w")
         ttk.Label(frame, text="Applies across supported apps. Selected text replaces the clipboard.").grid(
             row=14, columnspan=3, sticky="w")
+        self.startup = tk.BooleanVar()
+        ttk.Separator(frame).grid(row=15, columnspan=3, sticky="ew", pady=12)
+        self.startup_box = ttk.Checkbutton(frame, text="Start with Windows", variable=self.startup)
+        self.startup_box.grid(row=16, columnspan=3, sticky="w")
+        self.refresh_startup()
         self.images = {}
         for name, color in [("watching", "#22aa66"), ("paused", "#888888"), ("error", "#dd9922")]:
             image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -116,15 +157,25 @@ class TrayApp:
         except OSError as error:
             self.messagebox.showerror("TextCopy", str(error), parent=self.root)
 
+    def refresh_startup(self):
+        try:
+            self.startup.set(startup_value() == startup_command(self.directory))
+            self.startup_box.state(["!disabled"])
+        except OSError:
+            logging.exception("Unable to read Windows startup settings")
+            self.startup_box.state(["disabled"])
+
     def save_settings(self):
         try:
             cfg = Config.from_dict({**self.config.to_dict(), "output_dir": self.output.get(),
                 "codex_enabled": self.codex.get(),
                 "claude_enabled": self.claude.get(), "notify": self.notify.get(),
                 "clipboard_notify": self.clipboard_notify.get(), "copy_selection": self.copy_selection.get()})
-            if not cfg.output_dir.is_dir():
+            if cfg.output_dir != self.config.output_dir and not cfg.output_dir.is_dir():
                 raise ValueError("Choose an existing daily notes folder.")
             save_config(self.directory, cfg)
+            if not self.startup_box.instate(["disabled"]):
+                set_startup(self.directory, self.startup.get())
         except (ValueError, OSError) as error:
             self.messagebox.showerror("Cannot save settings", str(error), parent=self.root)
             return
@@ -196,6 +247,7 @@ class TrayApp:
             except queue.Empty:
                 break
             if kind == "settings":
+                self.refresh_startup()
                 self.root.deiconify()
                 self.root.lift()
             elif kind == "folder":

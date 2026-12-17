@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.00009
+
+- Add an optional Start with Windows setting for the current user.
+- Allow settings changes while the saved notes folder is offline.
+
 ## 0.00008
 
 - Look for selected text under the mouse and in parent documents as well as the focused control.

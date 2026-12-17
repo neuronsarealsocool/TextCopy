@@ -112,7 +112,10 @@ Settings, transcript positions, append intents, and diagnostic logs live in
 - Claude records default to `%USERPROFILE%\.claude\projects` or `CLAUDE_CONFIG_DIR\projects`.
 - `codex_root` and `claude_root` in config can override those locations.
 
-The app does not add itself to Windows startup. It does not itself publish notes.
+To launch TextCopy in the tray when you sign in, enable **Start with Windows**
+in Settings and click **Save settings**. It is off by default and applies only to
+your Windows account. Clear the checkbox and save to remove the startup entry.
+If you move the executable, enable it again from the new location. It does not itself publish notes.
 
 ## Upgrade from 0.00004
 
