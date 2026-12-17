@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import queue
 import threading
+import subprocess
+import sys
 
 from capture import Config, Monitor, VERSION, data_directory, load_config, save_config
 
@@ -75,8 +77,20 @@ class TrayApp:
         ttk.Label(frame, text="Only submitted prompts. Drafts and assistant replies are excluded.").grid(
             row=8, column=0, columnspan=3, sticky="w", pady=(12, 4))
         ttk.Label(frame, textvariable=self.status, wraplength=530).grid(row=9, column=0, columnspan=3, sticky="w")
-        ttk.Button(frame, text="Save settings", command=self.save_settings).grid(row=10, column=2, pady=(14, 0))
-        ttk.Button(frame, text="Open notes folder", command=self.open_folder).grid(row=10, column=0, sticky="w", pady=(14, 0))
+        ttk.Button(frame, text="Save settings", command=self.save_settings).grid(row=15, column=2, pady=(14, 0))
+        ttk.Button(frame, text="Open notes folder", command=self.open_folder).grid(row=15, column=0, sticky="w", pady=(14, 0))
+        self.clipboard = None
+        self.clipboard_notify = tk.BooleanVar(value=config.clipboard_notify)
+        self.copy_selection = tk.BooleanVar(value=config.copy_selection)
+        ttk.Separator(frame).grid(row=10, columnspan=3, sticky="ew", pady=12)
+        ttk.Label(frame, text="Windows clipboard", font=("Segoe UI", 11, "bold")).grid(
+            row=11, columnspan=3, sticky="w")
+        ttk.Checkbutton(frame, text="Notify me when anything is copied", variable=self.clipboard_notify).grid(
+            row=12, columnspan=3, sticky="w")
+        ttk.Checkbutton(frame, text="Copy selected text when I release the left mouse button",
+                        variable=self.copy_selection).grid(row=13, columnspan=3, sticky="w")
+        ttk.Label(frame, text="Applies across supported apps. Selected text replaces the clipboard.").grid(
+            row=14, columnspan=3, sticky="w")
         self.images = {}
         for name, color in [("watching", "#22aa66"), ("paused", "#888888"), ("error", "#dd9922")]:
             image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -106,7 +120,8 @@ class TrayApp:
         try:
             cfg = Config.from_dict({**self.config.to_dict(), "output_dir": self.output.get(),
                 "codex_enabled": self.codex.get(),
-                "claude_enabled": self.claude.get(), "notify": self.notify.get()})
+                "claude_enabled": self.claude.get(), "notify": self.notify.get(),
+                "clipboard_notify": self.clipboard_notify.get(), "copy_selection": self.copy_selection.get()})
             if not cfg.output_dir.is_dir():
                 raise ValueError("Choose an existing daily notes folder.")
             save_config(self.directory, cfg)
@@ -114,12 +129,44 @@ class TrayApp:
             self.messagebox.showerror("Cannot save settings", str(error), parent=self.root)
             return
         self.config = cfg
+        self.refresh_clipboard()
         self.commands.put(("config", cfg))
         self.root.withdraw()
 
     def toggle_pause(self, *_):
         self.paused = not self.paused
+        self.events.put(("refresh", None))
         self.commands.put(("pause", self.paused))
+
+    def refresh_clipboard(self):
+        old, self.clipboard = self.clipboard, None
+        if old is not None:
+            old.stdin.close()
+            try:
+                old.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                old.kill()
+                old.wait()
+        flags = self.config.clipboard_notify, self.config.copy_selection
+        if self.stop.is_set() or self.paused or not any(flags):
+            return
+        folder = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).parent / "build"
+        try:
+            proc = subprocess.Popen([folder / "ClipboardWatcher.exe", *map(lambda b: str(int(b)), flags)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError:
+            logging.exception("Cannot launch clipboard helper")
+            self.events.put(("error", "Clipboard helper unavailable."))
+            return
+        self.clipboard = proc
+
+        def listen():
+            with proc.stdout:
+                for line in proc.stdout:
+                    self.events.put(("clipboard", (proc, line.strip())))
+            self.events.put(("clipboard", (proc, b"stopped")))
+        threading.Thread(target=listen, daemon=True).start()
 
     def watch(self):
         try:
@@ -153,8 +200,20 @@ class TrayApp:
                 self.root.lift()
             elif kind == "folder":
                 self.open_folder()
+            elif kind == "refresh":
+                self.refresh_clipboard()
+            elif kind == "clipboard":
+                proc, event = value
+                if proc is self.clipboard and not self.paused:
+                    if event == b"copied" and self.config.clipboard_notify:
+                        self.icon.notify("Copied to clipboard", "TextCopy")
+                    elif event == b"busy":
+                        self.status.set("Clipboard busy. Selection could not be copied.")
+                    elif event == b"stopped":
+                        self.events.put(("error", "Clipboard helper stopped. Save settings to retry."))
             elif kind == "quit":
                 self.stop.set()
+                self.refresh_clipboard()
                 self.worker.join(timeout=5)
                 self.icon.stop()
                 self.root.destroy()
@@ -176,6 +235,7 @@ class TrayApp:
     def run(self, show_settings=False):
         self.icon.run_detached()
         self.worker.start()
+        self.refresh_clipboard()
         self.root.after(250, self.drain_events)
         if show_settings:
             self.root.deiconify()

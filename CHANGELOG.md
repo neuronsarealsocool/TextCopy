@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.00007
+
+- Add optional Windows notifications for clipboard changes without previews.
+- Add optional plain-text copying on left mouse release in apps that expose selected text.
+- Both options default to off and respect Pause capture.
+
 ## 0.00006
 
 - Recognize daily notes using either DD-MM-YYYY or YYYY-MM-DD at the start of the body.

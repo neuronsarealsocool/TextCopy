@@ -16,7 +16,23 @@ creates an entry for a day without a matching daily note.
 
 Right-click the tray icon for **Settings**, **Open notes folder**, **Pause capture**,
 and **Quit**. Green means watching, gray means paused, and amber indicates a problem.
-There are no hotkeys, keyboard hooks, clipboard operations, or simulated editor shortcuts.
+There are no hotkeys, keyboard hooks, or simulated editor shortcuts.
+
+## Windows clipboard
+
+Two independent tray settings are off by default. Save settings to apply them.
+
+- **Notify me when anything is copied** requests a generic Windows notification for
+  clipboard changes including files, images and text. Windows may group or suppress alerts.
+- **Copy selected text when I release the left mouse button** replaces the clipboard
+  with plain text after dragging, multi-clicking or Shift-clicking. This uses the focused
+  control's Windows UI Automation TextPattern. Password controls and apps that do
+  not expose their selection are skipped. Sensitive text in ordinary fields can
+  still enter Windows clipboard history or sync.
+
+Pause capture suspends both options. Clipboard contents are never sent to Obsidian
+by these features. The tray uses a bundled .NET Framework helper when enabled.
+The config keys are `clipboard_notify` and `copy_selection`.
 
 ## Finding the right daily note
 
@@ -108,8 +124,9 @@ Python 3.14 on Windows was used for the current release.
 ```powershell
 python -m pip install -r requirements.txt
 python -m unittest -v
+./build-helper.ps1
 python textcopy.py --settings
-python -m PyInstaller --noconfirm --onefile --windowed --name textcopy textcopy.py
+python -m PyInstaller --noconfirm --onefile --windowed --name textcopy --add-binary "build/ClipboardWatcher.exe:." textcopy.py
 ```
 
 Build output: `dist/textcopy.exe`. Optional arguments: `--settings`, `--diagnose`,

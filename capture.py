@@ -11,7 +11,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 
-VERSION = "0.00006"
+VERSION = "0.00007"
 LOG = logging.getLogger(__name__)
 
 
@@ -29,6 +29,9 @@ class Config:
     codex_root: Path = field(default_factory=lambda: Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "sessions")
     claude_root: Path = field(default_factory=lambda: Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects")
 
+    clipboard_notify: bool = False
+    copy_selection: bool = False
+
     @classmethod
     def from_dict(cls, values):
         defaults = cls()
@@ -41,7 +44,7 @@ class Config:
         clean["daily_marker"] = str(clean["daily_marker"]).strip()
         if not clean["daily_marker"]:
             raise ValueError("The daily note marker cannot be empty.")
-        for name in ("codex_enabled", "claude_enabled", "notify"):
+        for name in ("codex_enabled", "claude_enabled", "notify", "clipboard_notify", "copy_selection"):
             if not isinstance(clean[name], bool):
                 raise ValueError(f"{name} must be true or false.")
         return cls(**clean)
