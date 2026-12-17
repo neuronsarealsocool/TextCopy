@@ -16,7 +16,7 @@ creates an entry for a day without a matching daily note.
 
 Right-click the tray icon for **Settings**, **Open notes folder**, **Pause capture**,
 and **Quit**. Green means watching, gray means paused, and amber indicates a problem.
-There are no hotkeys, keyboard hooks, or simulated editor shortcuts.
+There are no global hotkeys or keyboard hooks.
 
 ## Windows clipboard
 
@@ -25,9 +25,14 @@ Two independent tray settings are off by default. Save settings to apply them.
 - **Notify me when anything is copied** requests a generic Windows notification for
   clipboard changes including files, images and text. Windows may group or suppress alerts.
 - **Copy selected text when I release the left mouse button** replaces the clipboard
-  with plain text after dragging, multi-clicking or Shift-clicking. This uses the focused
-  control's Windows UI Automation TextPattern. Password controls and apps that do
-  not expose their selection are skipped. Sensitive text in ordinary fields can
+  after dragging, multi-clicking or Shift-clicking. TextCopy checks the element under
+  the mouse, its ancestors and the focused control for selected plain text. If no
+  text is available but the cursor or control suggests a text selection, it tries
+  Ctrl+Insert. This uses the application's own Copy command, which may include
+  formatting, copy a whole line or have another binding. Held modifiers suppress
+  the shortcut. Recognized password controls are skipped. Protected or elevated
+  windows, custom controls and apps without either interface may not work.
+  Sensitive text in ordinary fields can
   still enter Windows clipboard history or sync.
 
 Pause capture suspends both options. Clipboard contents are never sent to Obsidian

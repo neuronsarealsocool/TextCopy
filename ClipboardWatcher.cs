@@ -23,7 +23,7 @@ sealed class ClipboardWatcher : NativeWindow {
     IntPtr hook;
     Point start, previous;
     int lastDown;
-    bool down, multi;
+    bool down, multi, textCursor;
     int generation;
     uint notified;
 
@@ -60,6 +60,7 @@ sealed class ClipboardWatcher : NativeWindow {
             if (message == (IntPtr)0x201) {
                 Interlocked.Increment(ref generation);
                 start = p;
+                textCursor = IsTextCursor();
                 down = true;
                 int now = Environment.TickCount;
                 multi = lastDown != 0 && (uint)(now - lastDown) <= SystemInformation.DoubleClickTime
@@ -73,7 +74,12 @@ sealed class ClipboardWatcher : NativeWindow {
                     int ticket = generation;
                     IntPtr window = GetForegroundWindow();
                     uint sequence = GetClipboardSequenceNumber();
-                    ThreadPool.QueueUserWorkItem(delegate { CopySelection(ticket, window, sequence); });
+                    Point origin = start;
+                    bool hint = textCursor || IsTextCursor();
+                    int when = Environment.TickCount;
+                    ThreadPool.QueueUserWorkItem(delegate {
+                        CopySelection(ticket, window, sequence, origin, hint, when);
+                    });
                 }
             }
         }
@@ -85,18 +91,99 @@ sealed class ClipboardWatcher : NativeWindow {
             && window == GetForegroundWindow() && sequence == GetClipboardSequenceNumber();
     }
 
-    void CopySelection(int ticket, IntPtr window, uint sequence) {
+    [StructLayout(LayoutKind.Sequential)]
+    struct CursorInfo {
+        public int size, flags;
+        public IntPtr cursor;
+        public Point position;
+    }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
+    static bool IsTextCursor() {
+        var info = new CursorInfo { size = Marshal.SizeOf(typeof(CursorInfo)) };
+        return GetCursorInfo(ref info) && info.cursor == Cursors.IBeam.Handle;
+    }
+
+    static string Selected(AutomationElement element, ref bool hint) {
+        var type = element.Current.ControlType;
+        hint |= type == ControlType.Text || type == ControlType.Document || type == ControlType.Edit;
+        try {
+            object pattern;
+            if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) {
+                var ranges = ((TextPattern)pattern).GetSelection();
+                if (ranges != null && ranges.Length > 0)
+                    return String.Join(Environment.NewLine, Array.ConvertAll(ranges, r => r.GetText(-1)));
+            }
+        } catch (Exception) {
+            // Some providers advertise TextPattern but reject GetSelection.
+        }
+        return null;
+    }
+
+    // Send the complete chord in one input batch. Ctrl+Insert avoids sending
+    // an interrupt to command shells and embedded terminals.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Keyboard {
+        public ushort key, scan;
+        public uint flags, time;
+        public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput {
+        public int x, y;
+        public uint data, flags, time;
+        public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    struct Payload {
+        [FieldOffset(0)] public Keyboard keyboard;
+        [FieldOffset(0)] public MouseInput mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input {
+        public uint type;
+        public Payload payload;
+        public Input(ushort key, uint flags) {
+            type = 1;
+            payload = new Payload { keyboard = new Keyboard { key = key, flags = flags } };
+        }
+    }
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    static void NativeCopy() {
+        foreach (int key in new int[] { 1, 2, 16, 17, 18, 91, 92 })
+            if (GetAsyncKeyState(key) < 0) return;
+        Input[] chord = {
+            new Input(17, 0), new Input(45, 1), new Input(45, 3), new Input(17, 2)
+        };
+        SendInput(4, chord, Marshal.SizeOf(typeof(Input)));
+    }
+
+    void CopySelection(int ticket, IntPtr window, uint sequence, Point origin, bool hint, int when) {
         Thread.Sleep(60);
         if (!Current(ticket, window, sequence)) return;
         try {
-            AutomationElement element = AutomationElement.FocusedElement;
-            object pattern;
-            if (element == null || element.Current.IsPassword ||
-                !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return;
-            var ranges = ((TextPattern)pattern).GetSelection();
-            if (ranges == null || ranges.Length == 0) return;
-            string text = String.Join(Environment.NewLine, Array.ConvertAll(ranges, r => r.GetText(-1)));
-            if (text.Length == 0 || !element.Equals(AutomationElement.FocusedElement)) return;
+            var focus = AutomationElement.FocusedElement;
+            if (focus != null && focus.Current.IsPassword) return;
+            string text = null;
+            // Browser content, PDFs and read-only views often expose their
+            // selection on a parent document rather than the focused control.
+            try {
+                var node = AutomationElement.FromPoint(new System.Windows.Point(origin.X, origin.Y));
+                for (int depth = 0; node != null && depth < 8; depth++) {
+                    if (node.Current.IsPassword) return;
+                    if (node.Current.ControlType == ControlType.Window) break;
+                    text = Selected(node, ref hint);
+                    if (!String.IsNullOrEmpty(text)) break;
+                    node = TreeWalker.ControlViewWalker.GetParent(node);
+                }
+            } catch (Exception) { /* Fall back to the active control. */ }
+            if (String.IsNullOrEmpty(text) && focus != null)
+                text = Selected(focus, ref hint);
+            if (!Object.Equals(focus, AutomationElement.FocusedElement)
+                || !Current(ticket, window, sequence) || (uint)(Environment.TickCount - when) > 800) return;
+            if (String.IsNullOrEmpty(text)) {
+                if (hint) NativeCopy();
+                return;
+            }
             // Marshal clipboard writes back to the STA message loop.
             lock (this) {
                 if (!Current(ticket, window, sequence)) return;
@@ -115,8 +202,10 @@ sealed class ClipboardWatcher : NativeWindow {
     Action pending;
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
 
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] static void Main(string[] args) {
         try {
+            SetProcessDPIAware();
             var watcher = new ClipboardWatcher(args[0] == "1", args[1] == "1");
             ThreadPool.QueueUserWorkItem(delegate {
                 Console.ReadLine();

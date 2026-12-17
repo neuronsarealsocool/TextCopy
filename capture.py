@@ -11,7 +11,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 
-VERSION = "0.00007"
+VERSION = "0.00008"
 LOG = logging.getLogger(__name__)
 
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.00008
+
+- Look for selected text under the mouse and in parent documents as well as the focused control.
+- Try Ctrl+Insert for text gestures when Windows cannot read the selection.
+- Skip delayed results after changes to focus, clipboard or the active window.
+
 ## 0.00007
 
 - Add optional Windows notifications for clipboard changes without previews.
