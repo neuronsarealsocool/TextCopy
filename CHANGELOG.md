@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.00010
+
+- Try native selection copying earlier for ChatGPT and Dot windows, with a Ctrl+C fallback for focused documents.
+- Prompt capture still requires a supported local transcript.
+
 ## 0.00009
 
 - Add an optional Start with Windows setting for the current user.

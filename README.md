@@ -35,6 +35,11 @@ Two independent tray settings are off by default. Save settings to apply them.
   Sensitive text in ordinary fields can
   still enter Windows clipboard history or sync.
 
+For ChatGPT.exe and Dot.exe, text-cursor gestures try Ctrl+Insert before
+accessibility lookup. If no text is found and a document has focus, TextCopy
+can also try Ctrl+C. Clipboard support does not imply transcript access.
+Dot conversations without local Codex session records cannot be appended.
+
 Pause capture suspends both options. Clipboard contents are never sent to Obsidian
 by these features. The tray uses a bundled .NET Framework helper when enabled.
 The config keys are `clipboard_notify` and `copy_selection`.

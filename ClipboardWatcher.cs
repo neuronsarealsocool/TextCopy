@@ -148,11 +148,24 @@ sealed class ClipboardWatcher : NativeWindow {
         }
     }
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
-    static void NativeCopy() {
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+    static bool IsChatWindow(IntPtr window) {
+        int pid;
+        if (GetWindowThreadProcessId(window, out pid) == 0) return false;
+        using (var process = System.Diagnostics.Process.GetProcessById(pid)) {
+            string name = process.ProcessName;
+            return String.Equals(name, "ChatGPT", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(name, "Dot", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    static void NativeCopy(bool useC = false) {
         foreach (int key in new int[] { 1, 2, 16, 17, 18, 91, 92 })
             if (GetAsyncKeyState(key) < 0) return;
+        ushort keyCode = useC ? (ushort)67 : (ushort)45;
+        uint extended = useC ? 0u : 1u;
         Input[] chord = {
-            new Input(17, 0), new Input(45, 1), new Input(45, 3), new Input(17, 2)
+            new Input(17, 0), new Input(keyCode, extended), new Input(keyCode, extended | 2), new Input(17, 2)
         };
         SendInput(4, chord, Marshal.SizeOf(typeof(Input)));
     }
@@ -163,6 +176,17 @@ sealed class ClipboardWatcher : NativeWindow {
         try {
             var focus = AutomationElement.FocusedElement;
             if (focus != null && focus.Current.IsPassword) return;
+            // Chromium can leave focus in the composer while text in the
+            // conversation is selected. Ask the renderer to copy that range.
+            bool chat = IsChatWindow(window);
+            bool triedInsert = false;
+            if (chat && hint && Current(ticket, window, sequence)
+                && (uint)(Environment.TickCount - when) < 400) {
+                triedInsert = true;
+                NativeCopy();
+                Thread.Sleep(100);
+                if (!Current(ticket, window, sequence)) return;
+            }
             string text = null;
             // Browser content, PDFs and read-only views often expose their
             // selection on a parent document rather than the focused control.
@@ -181,7 +205,12 @@ sealed class ClipboardWatcher : NativeWindow {
             if (!Object.Equals(focus, AutomationElement.FocusedElement)
                 || !Current(ticket, window, sequence) || (uint)(Environment.TickCount - when) > 800) return;
             if (String.IsNullOrEmpty(text)) {
-                if (hint) NativeCopy();
+                if (hint) {
+                    // Avoid Ctrl+C in embedded terminal controls.
+                    bool document = chat && focus != null &&
+                        focus.Current.ControlType == ControlType.Document;
+                    if ((!triedInsert || document) && Current(ticket, window, sequence)) NativeCopy(document);
+                }
                 return;
             }
             // Marshal clipboard writes back to the STA message loop.
