@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.00014
+
+- Place all attachments above the prompt in submission order for new entries.
+
 ## 0.00013
 
 - Place images above the prompt in new entries. Keep other attachments below the text.
