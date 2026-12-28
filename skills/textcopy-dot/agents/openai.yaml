@@ -1,0 +1,3 @@
+interface:
+  display_name: "TextCopy Dot"
+  short_description: "Queue submitted Dot prompts for existing Obsidian daily notes"

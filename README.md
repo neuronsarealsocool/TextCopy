@@ -8,6 +8,11 @@ adds each submitted prompt to the bottom of that note, separated by a blank line
 `---`, and another blank line. It never creates notes, fills out a template, or
 creates an entry for a day without a matching daily note.
 
+## ChatGPT Dot
+
+Follow the [local skill setup](DOT-SETUP.md) to forward submitted Dot messages.
+Build the separate skill archive with `python package_dot.py textcopy-dot.zip`.
+
 ## Use
 
 1. Download `textcopy.exe` from [Releases](https://github.com/neuronsarealsocool/TextCopy/releases).
@@ -38,7 +43,7 @@ Two independent tray settings are off by default. Save settings to apply them.
 For ChatGPT.exe and Dot.exe, text-cursor gestures try Ctrl+Insert before
 accessibility lookup. If no text is found and a document has focus, TextCopy
 can also try Ctrl+C. Clipboard support does not imply transcript access.
-Dot conversations without local Codex session records cannot be appended.
+Dot conversations require the separate local skill.
 
 Pause capture suspends both options. Clipboard contents are never sent to Obsidian
 by these features. The tray uses a bundled .NET Framework helper when enabled.

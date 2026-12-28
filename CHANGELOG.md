@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.00011
+
+- Bundle the optional textcopy-dot skill as a separate ZIP with setup instructions and the daily-note queue module.
+
 ## 0.00010
 
 - Try native selection copying earlier for ChatGPT and Dot windows, with a Ctrl+C fallback for focused documents.
