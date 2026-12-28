@@ -13,7 +13,8 @@ creates an entry for a day without a matching daily note.
 New submissions can include images, pasted text files, documents, audio and video.
 TextCopy stores supported files up to 100 MiB each in the daily folder's
 `TextCopy` subfolder. It adds relative Markdown embeds for images, PDFs and media,
-and links for other files. Preview support depends on the viewer and format.
+and links for other files. Images appear above the prompt in submission order. Other attachments follow the text.
+Preview support depends on the viewer and format.
 If your blog publishes that folder, the files may be public. Review before publishing.
 
 Codex supports inline images and local files identified by its generated

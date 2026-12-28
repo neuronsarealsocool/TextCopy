@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 import attachments
 
-VERSION = "0.00012"
+VERSION = "0.00013"
 LOG = logging.getLogger(__name__)
 
 
@@ -380,10 +380,13 @@ class Monitor:
                 return False
             size, digest, chunk = self.db.execute(
                 "SELECT before_size, before_hash, chunk FROM daily_appends WHERE id=?", (key,)).fetchone()
-            links = [attachments.save_file(target, name, data) for name, data in self.db.execute(
-                "SELECT name,data FROM pending_files WHERE id=? ORDER BY ordinal", (key,))]
-            if links:
-                text = "\n\n".join(([text] if text.strip() else []) + links)
+            images, other = [], []
+            for name, data in self.db.execute(
+                    "SELECT name,data FROM pending_files WHERE id=? ORDER BY ordinal", (key,)):
+                group = images if Path(name).suffix[1:].lower() in attachments.IMAGES else other
+                group.append(attachments.save_file(target, name, data))
+            if images or other:
+                text = "\n\n".join(images + ([text] if text.strip() else []) + other)
             if size is None:
                 size, digest = len(existing), hashlib.sha256(existing).hexdigest()
                 chunk = append_chunk(existing, text, key)

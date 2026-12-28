@@ -179,6 +179,19 @@ class MonitorTests(unittest.TestCase):
     def saved(self):
         return self.monitor.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=1").fetchone()[0]
 
+    def test_images_above_prompt_other_files_below(self):
+        note = self.daily()
+        self.start()
+        from dataclasses import replace
+        prompt = replace(codex_prompt(codex(text="Caption"), META),
+                         files=(("first.PNG", b"a"), ("report.pdf", b"b"), ("last.jpg", b"c")))
+        with self.monitor.db:
+            self.monitor.queue_prompt(prompt)
+        self.monitor.poll()
+        body = note.read_text()
+        order = [body.index(item) for item in ("![first.PNG]", "![last.jpg]", "Caption", "![report.pdf]")]
+        self.assertEqual(order, sorted(order))
+
     def test_attachment_only_and_retry(self):
         note = self.daily()
         self.start()
