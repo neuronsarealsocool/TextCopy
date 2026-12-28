@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.00012
+
+- Copy supported attachments into a TextCopy subfolder and add relative Markdown embeds or links to existing daily notes.
+- Retain queued files across retries and accept attachment-only submissions.
+- Update the Dot skill ZIP and instructions. Replace the previous skill to forward available files.
+
 ## 0.00011
 
 - Bundle the optional textcopy-dot skill as a separate ZIP with setup instructions and the daily-note queue module.

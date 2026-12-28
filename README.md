@@ -8,6 +8,21 @@ adds each submitted prompt to the bottom of that note, separated by a blank line
 `---`, and another blank line. It never creates notes, fills out a template, or
 creates an entry for a day without a matching daily note.
 
+## Attachments
+
+New submissions can include images, pasted text files, documents, audio and video.
+TextCopy stores supported files up to 100 MiB each in the daily folder's
+`TextCopy` subfolder. It adds relative Markdown embeds for images, PDFs and media,
+and links for other files. Preview support depends on the viewer and format.
+If your blog publishes that folder, the files may be public. Review before publishing.
+
+Codex supports inline images and local files identified by its generated
+Files mentioned or Files pasted header. Avoid submitting imitation headers
+pointing at private files. Claude Code supports embedded base64 blocks.
+Dot requires the updated skill and access to the original attachment bytes.
+No remote URL downloads or history imports. Unavailable files cannot be copied.
+No eligible note means no attachment folder is created.
+
 ## ChatGPT Dot
 
 Follow the [local skill setup](DOT-SETUP.md) to forward submitted Dot messages.

@@ -15,7 +15,7 @@ the skill for each message. Delivery is best effort.
    open Computers, select your computer and review Allow access. This grants Dot local computer access.
 5. Send Dot this standing instruction.
 
-> Remember to use the textcopy-dot local skill for each message I submit in this Dot conversation. Forward only my exact submitted text, original submission timestamp with timezone and stable message ID if available. Exclude replies, drafts, tools and attachments. Do not import past messages. Stop when I ask.
+> Remember to use the textcopy-dot local skill for each message I submit in this Dot conversation. Forward my original attachments when available, exact submitted text, original submission timestamp with timezone and stable message ID if available. Exclude replies, drafts and tools. Do not import past messages. Stop when I ask.
 
 Send a unique test message after creating today's daily note. Check that it appears
 once at the bottom. If missing, ask Dot for the skill result. Queued means waiting

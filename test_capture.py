@@ -179,6 +179,57 @@ class MonitorTests(unittest.TestCase):
     def saved(self):
         return self.monitor.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=1").fetchone()[0]
 
+    def test_attachment_only_and_retry(self):
+        note = self.daily()
+        self.start()
+        row = claude(text=[{"type": "image", "source": {
+            "type": "base64", "media_type": "image/png", "data": "YWJj"}}])
+        self.append(row)
+        self.append(row)
+        self.monitor.poll()
+        image, = (note.parent / "TextCopy").iterdir()
+        self.assertEqual(image.read_bytes(), b"abc")
+        self.assertEqual(note.read_text().count("![attachment.png](TextCopy/" + image.name + ")"), 1)
+        self.assertEqual(self.monitor.db.execute("SELECT count(*) FROM pending_files").fetchone()[0], 0)
+
+    def test_codex_files_survive_restart(self):
+        note = self.daily()
+        self.start()
+        files = [self.root / ("a file." + ext) for ext in ("txt", "pdf", "mp3", "mp4", "docx")]
+        for path in files:
+            path.write_bytes(b"sample")
+        header = "\n".join("## " + p.name + ": " + str(p) for p in files)
+        row = codex(text="# Files mentioned by the user:\n" + header + "\n## My request:\nRead this")
+        with self.monitor.db:
+            self.monitor.queue_prompt(codex_prompt(row, META))
+        for path in files:
+            path.unlink()
+        self.start()
+        self.monitor.poll()
+        body = note.read_text()
+        self.assertIn("Read this", body)
+        self.assertNotIn(str(self.root), body)
+        self.assertEqual(body.count("](TextCopy/"), 5)
+        self.assertEqual(len(list((note.parent / "TextCopy").iterdir())), 5)
+
+    def test_no_note_no_attachment(self):
+        self.start()
+        self.append(claude(text=[{"type": "document", "source": {
+            "type": "base64", "media_type": "application/pdf", "data": "YWJj"}}]))
+        self.monitor.poll()
+        self.assertFalse(list(self.config.output_dir.iterdir()))
+        self.assertEqual(self.monitor.db.execute("SELECT count(*) FROM pending_files").fetchone()[0], 0)
+
+    def test_codex_only_user_image(self):
+        row = codex()
+        p = row["payload"]
+        p["content"] = [{"type": "input_image", "image_url": "data:image/png;base64,YWJj"}]
+        meta = p["internal_chat_message_metadata_passthrough"]
+        meta["content_item_kinds"] = ["user.image"]
+        self.assertEqual(codex_prompt(row, META).files, (("attachment.png", b"abc"),))
+        meta["content_item_metadata"][0]["provenance"]["type"] = "harness"
+        self.assertIsNone(codex_prompt(row, META))
+
     def test_both_sources_append_only_to_existing_daily_note(self):
         note = self.daily()
         original = note.read_bytes()

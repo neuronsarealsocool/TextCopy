@@ -11,7 +11,9 @@ import re
 import sqlite3
 from contextlib import contextmanager
 
-VERSION = "0.00011"
+import attachments
+
+VERSION = "0.00012"
 LOG = logging.getLogger(__name__)
 
 
@@ -85,6 +87,7 @@ class Prompt:
     timestamp: datetime
     text: str
     cwd: str = ""
+    files: tuple = ()
 
     @property
     def key(self):
@@ -121,19 +124,24 @@ def codex_prompt(row, metadata):
     kinds = passthrough.get("content_item_kinds", [])
     origins = passthrough.get("content_item_metadata", [])
     texts = []
+    embedded = []
     for index, part in enumerate(parts):
-        if not isinstance(part, dict) or part.get("type") not in ("input_text", "text"):
-            continue
-        if kinds and (index >= len(kinds) or kinds[index] != "user.text"):
+        if not isinstance(part, dict):
             continue
         if origins and (index >= len(origins) or origins[index].get("provenance", {}).get("type") != "user"):
+            continue
+        kind = kinds[index] if index < len(kinds) else None
+        if part.get("type") in ("input_image", "input_file"):
+            if not kinds or kind in ("user.image", "user.file"):
+                embedded.append(attachments.inline(part.get("image_url") or part.get("file_data"),
+                                                   part.get("filename", "")))
+            continue
+        if part.get("type") not in ("input_text", "text") or (kinds and kind != "user.text"):
             continue
         text = part.get("text", "")
         if isinstance(text, str):
             texts.append(text)
     text = "\n\n".join(texts)
-    if not text.strip():
-        return None
     if not kinds and not origins and text.lstrip().startswith((
         "# AGENTS.md instructions for ", "<environment_context>", "<turn_aborted>",
         "<subagent_notification>", "<collaboration_notification>")):
@@ -142,8 +150,11 @@ def codex_prompt(row, metadata):
     message_id = payload.get("id") or passthrough.get("turn_id")
     if not timestamp or not message_id or not metadata.get("id"):
         return None
+    text, files = attachments.combine(*attachments.codex_files(text, embedded))
+    if not text.strip() and not files:
+        return None
     return Prompt("Codex Desktop", str(metadata["id"]), str(message_id), timestamp,
-                  text, str(metadata.get("cwd", "")))
+                  text, str(metadata.get("cwd", "")), files)
 
 
 def claude_prompt(row):
@@ -155,6 +166,7 @@ def claude_prompt(row):
     if message.get("role") != "user":
         return None
     content = message.get("content")
+    files = []
     if isinstance(content, str):
         text = content
     elif isinstance(content, list):
@@ -164,7 +176,14 @@ def claude_prompt(row):
                            and part.get("type") == "text" and isinstance(part.get("text"), str))
     else:
         return None
-    if not text.strip() or text.lstrip().startswith(("<local-command-caveat>", "<local-command-stdout>",
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in ("image", "document", "audio", "video"):
+                source = part.get("source") or {}
+                if source.get("type") == "base64":
+                    files.append(attachments.inline(source.get("data"), mime=source.get("media_type")))
+    text, files = attachments.combine(text, files)
+    if (not text.strip() and not files) or text.lstrip().startswith(("<local-command-caveat>", "<local-command-stdout>",
                                                    "<system-reminder>", "<task-notification>",
                                                    "[Request interrupted by user")):
         return None
@@ -172,7 +191,7 @@ def claude_prompt(row):
     if not timestamp or not row.get("uuid") or not row.get("sessionId"):
         return None
     return Prompt("Claude Code", str(row["sessionId"]), str(row["uuid"]), timestamp,
-                  text, str(row.get("cwd", "")))
+                  text, str(row.get("cwd", "")), files)
 
 
 def daily_note_created(header, timestamp, marker, fallback_created=None):
@@ -286,6 +305,8 @@ class Monitor:
                 path TEXT PRIMARY KEY, offset INTEGER NOT NULL, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notes (
                 id TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS pending_files (
+                id TEXT, ordinal INTEGER, name TEXT, data BLOB, PRIMARY KEY(id, ordinal));
             CREATE TABLE IF NOT EXISTS daily_appends (
                 id TEXT PRIMARY KEY, submitted TEXT NOT NULL, target TEXT NOT NULL,
                 body TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
@@ -339,8 +360,13 @@ class Monitor:
                         (prompt.key, prompt.timestamp.astimezone(timezone.utc).isoformat(), target,
                          "" if saved else prompt.text, saved, reason))
 
+        if not saved:
+            self.db.executemany("INSERT INTO pending_files VALUES (?,?,?,?)",
+                                ((prompt.key, i, name, data) for i, (name, data) in enumerate(prompt.files)))
+
     def skip(self, key, reason):
         with self.db:
+            self.db.execute("DELETE FROM pending_files WHERE id=?", (key,))
             self.db.execute("UPDATE daily_appends SET saved=2, body='', chunk=NULL, reason=? WHERE id=?", (reason, key))
 
     def append_existing(self, key, target, text, timestamp):
@@ -354,6 +380,10 @@ class Monitor:
                 return False
             size, digest, chunk = self.db.execute(
                 "SELECT before_size, before_hash, chunk FROM daily_appends WHERE id=?", (key,)).fetchone()
+            links = [attachments.save_file(target, name, data) for name, data in self.db.execute(
+                "SELECT name,data FROM pending_files WHERE id=? ORDER BY ordinal", (key,))]
+            if links:
+                text = "\n\n".join(([text] if text.strip() else []) + links)
             if size is None:
                 size, digest = len(existing), hashlib.sha256(existing).hexdigest()
                 chunk = append_chunk(existing, text, key)
@@ -431,6 +461,7 @@ class Monitor:
                 if not self.append_existing(key, target, body, timestamp):
                     continue
                 with self.db:
+                    self.db.execute("DELETE FROM pending_files WHERE id=?", (key,))
                     self.db.execute("UPDATE daily_appends SET saved=1, body='', chunk=NULL WHERE id=?", (key,))
                 self.emit(("saved", target))
             except FileNotFoundError:
