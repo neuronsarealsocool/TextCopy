@@ -78,7 +78,7 @@ class SingleInstance:
 class EdgeSignals:
     """Signal tray state to the optional Edge host without polling or a server."""
     def __init__(self, directory):
-        self.handles = []
+        self.handle = None
         if os.name != "nt" or directory.resolve() != data_directory().resolve():
             return
         k = self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -86,23 +86,19 @@ class EdgeSignals:
         k.CreateEventW.restype = ctypes.c_void_p
         for func in (k.SetEvent, k.ResetEvent, k.CloseHandle):
             func.argtypes = [ctypes.c_void_p]
-        for name in ("HappyWeb", "HappyCopy"):
-            handle = k.CreateEventW(None, True, False, "Local\\TextCopy-" + name)
-            if not handle:
-                self.close()
-                logging.warning("Could not initialize Happy Web integration")
-                return
-            self.handles.append(handle)
+        self.handle = k.CreateEventW(None, True, False, "Local\\TextCopy-HappyWeb")
+        if not self.handle:
+            logging.warning("Could not initialize Happy Web integration")
 
-    def update(self, active, copy):
-        for handle, enabled in zip(self.handles, (active, active and copy)):
-            (self.kernel.SetEvent if enabled else self.kernel.ResetEvent)(handle)
+    def update(self, active):
+        if self.handle:
+            (self.kernel.SetEvent if active else self.kernel.ResetEvent)(self.handle)
 
     def close(self):
-        for handle in self.handles:
-            self.kernel.ResetEvent(handle)
-            self.kernel.CloseHandle(handle)
-        self.handles.clear()
+        if self.handle:
+            self.update(False)
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
 
 
 class TrayApp:
@@ -215,14 +211,13 @@ class TrayApp:
             self.messagebox.showerror("Cannot save settings", str(error), parent=self.root)
             return
         self.config = cfg
-        self.edge.update(not self.paused, cfg.copy_selection)
         self.refresh_clipboard()
         self.commands.put(("config", cfg))
         self.root.withdraw()
 
     def toggle_pause(self, *_):
         self.paused = not self.paused
-        self.edge.update(not self.paused, self.config.copy_selection)
+        self.edge.update(not self.paused)
         self.events.put(("refresh", None))
         self.commands.put(("pause", self.paused))
 
@@ -325,7 +320,7 @@ class TrayApp:
     def run(self, show_settings=False):
         self.icon.run_detached()
         self.worker.start()
-        self.edge.update(True, self.config.copy_selection)
+        self.edge.update(True)
         self.refresh_clipboard()
         self.root.after(250, self.drain_events)
         if show_settings:

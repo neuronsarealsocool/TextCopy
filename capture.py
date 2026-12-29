@@ -9,11 +9,12 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 
 import attachments
 
-VERSION = "0.00016"
+VERSION = "0.00017"
 LOG = logging.getLogger(__name__)
 
 
@@ -488,6 +489,14 @@ class Monitor:
         """Take only complete, atomic messages from the opt-in Edge native host."""
         if not self.edge_inbox.is_dir():
             return
+        # Clear interrupted transfers only when there is no committed message.
+        if time.monotonic() >= getattr(self, "next_edge_cleanup", 0):
+            self.next_edge_cleanup = time.monotonic() + 300
+            for part in self.edge_inbox.glob("*.part"):
+                if (re.fullmatch(r"[0-9a-f-]{36}\.\d{1,2}\.part", part.name)
+                        and part.stat().st_mtime < time.time() - 3600
+                        and not (self.edge_inbox / (part.name[:36] + ".json")).exists()):
+                    part.unlink(missing_ok=True)
         for path in sorted(self.edge_inbox.glob("*.json")):
             if not re.fullmatch(r"[0-9a-f-]{36}", path.stem):
                 continue
@@ -499,14 +508,30 @@ class Monitor:
                     raise ValueError("Unexpected Edge message")
                 text = record.get("text")
                 stamp = parse_time(record.get("submitted"))
+                names = record.get("names")
+                if names is None:
+                    names = []
+                if (not isinstance(names, list) or len(names) > 20 or
+                        any(not isinstance(name, str) or not name or len(name) > 255 for name in names)):
+                    raise ValueError("Invalid attachment names")
+                parts = [path.with_suffix(f".{i}.part") for i in range(len(names))]
                 if (record.get("id") != path.stem or not stamp or
-                        not isinstance(text, str) or not text.strip()):
+                        not isinstance(text, str) or (not text.strip() and not parts)):
                     raise ValueError("Invalid submission")
                 if stamp >= self.started and not self.paused:
-                    # Never interpret pasted paths or file headers as local attachments.
+                    # Browser names are display labels only. Read bytes by ID and index.
+                    files = []
+                    for name, part in zip(names, parts):
+                        if (part.is_symlink() or not part.is_file()
+                                or part.stat().st_size > 10 * 1024 * 1024):
+                            raise ValueError("Invalid staged attachment")
+                        files.append(attachments.attachment(name, part.read_bytes()))
+                    text, files = attachments.combine(text, files)
                     with self.db:
-                        self.queue_prompt(Prompt("Happy Web", "Edge", path.stem, stamp, text))
+                        self.queue_prompt(Prompt("Happy Web", "Edge", path.stem, stamp, text, files=files))
                 path.unlink()
+                for part in parts:
+                    part.unlink(missing_ok=True)
             except (ValueError, TypeError, AttributeError, OverflowError):
                 LOG.warning("Invalid Edge message %s", path.stem)
                 path.replace(path.with_suffix(".invalid"))

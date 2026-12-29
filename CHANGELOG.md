@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.00017
+
+- Forward attachments from the Happy Web session composer to existing notes. Preserve preview order and skip removed files.
+- Remove selection copying and clipboard permissions from the Edge extension. Desktop auto-copy remains available.
+- Run the updated HappyEdge installer, reload the unpacked extension and refresh Happy Web.
+
 ## 0.00016
 
 - Add optional Edge integration for the Happy Web fork. Forward submitted prompt text to the daily note and copy selected prompt text to the clipboard.

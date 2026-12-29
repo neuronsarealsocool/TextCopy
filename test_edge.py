@@ -44,3 +44,32 @@ class HappyEdgeTests(unittest.TestCase):
         self.monitor.paused = True
         self.send()
         self.assertNotIn('Hello', self.note.read_text())
+
+    def test_ordered_attachment_batch(self):
+        parts = [self.path.with_suffix(f".{i}.part") for i in range(2)]
+        for i, part in enumerate(parts):
+            part.write_bytes(bytes([i]))
+        self.monitor.poll()
+        self.assertFalse((self.notes / "TextCopy").exists())
+        self.path.write_text(json.dumps(dict(id=self.path.stem, kind="submitted",
+            submitted=datetime.now(timezone.utc).isoformat(), text="Caption",
+            names=["report.pdf", "pic.png"])))
+        self.monitor.poll()
+        text = self.note.read_text()
+        self.assertLess(text.index("[report.pdf]"), text.index("[pic.png]"))
+        self.assertLess(text.index("[pic.png]"), text.index("Caption"))
+        self.assertFalse(any(self.monitor.edge_inbox.iterdir()))
+
+    def test_attachment_only(self):
+        self.path.with_suffix(".0.part").write_bytes(b"hello")
+        self.path.write_text(json.dumps(dict(id=self.path.stem, kind="submitted",
+            submitted=datetime.now(timezone.utc).isoformat(), text="", names=["example.txt"])))
+        self.monitor.poll()
+        self.assertIn("[example.txt]", self.note.read_text())
+        self.assertNotIn(chr(96)*3, self.note.read_text())
+
+    def test_missing_part_does_not_publish(self):
+        self.path.write_text(json.dumps(dict(id=self.path.stem, kind="submitted",
+            submitted=datetime.now(timezone.utc).isoformat(), text="Caption", names=["test.jpg"])))
+        self.monitor.poll()
+        self.assertNotIn("Caption", self.note.read_text())

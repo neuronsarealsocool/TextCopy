@@ -4,36 +4,145 @@
   const isBox = el => el instanceof HTMLTextAreaElement &&
     (el.placeholder === 'Type a message ...' || el.placeholder === 'What would you like to work on?') &&
     el.getClientRects().length && !el.closest('[aria-hidden=true]');
-  let pending, timer, selectionBox;
+  let pending, timer;
+  const bound = new WeakMap();
+  const waiting = new WeakMap();
+  const visibleBox = () => [...document.querySelectorAll('textarea')].find(isBox);
+
+  // Happy renders 64px preview tiles with an 18px remove control in a strip
+  // immediately before the input container. Follow keyed tiles through removal.
+  function tiles(box) {
+    let node = box;
+    for (let n = 0; n < 5 && node; n++, node = node.parentElement) {
+      const strip = node.previousElementSibling;
+      if (!strip || !strip.getClientRects().length) continue;
+      const result = [...strip.querySelectorAll('div')].filter(el => {
+        if (el.childElementCount < 2 || !el.getClientRects().length) return false;
+        const css = getComputedStyle(el);
+        if (css.width !== '64px' || css.height !== '64px') return false;
+        const button = getComputedStyle(el.lastElementChild);
+        return button.width === '18px' && button.height === '18px';
+      });
+      if (result.length) return result;
+    }
+    return [];
+  }
+
+  function remember(box, files) {
+    if (!box || !files.length) return;
+    const existing = tiles(box);
+    const batch = [...files].slice(0, 20 - existing.length)
+      .filter(file => file.size > 0 && file.size <= 10 * 1024 * 1024);
+    if (!batch.length) return;
+    const state = waiting.get(box) || {files: [], known: new Set(existing), path: location.pathname};
+    if (state.path !== location.pathname) return;
+    state.files.push(...batch);
+    if (waiting.has(box)) return;
+    waiting.set(box, state);
+    function stop() {
+      clearTimeout(timeout);
+      observer.disconnect();
+      waiting.delete(box);
+    }
+    state.bind = () => {
+      if (!isBox(box) || location.pathname !== state.path) return stop();
+      for (const tile of tiles(box)) {
+        if (state.known.has(tile)) continue;
+        state.known.add(tile);
+        // Non-image previews show the actual filename. Never match an
+        // unrelated upload merely because it appeared while we were waiting.
+        const index = state.files.findIndex(file => file.type.startsWith('image/')
+          ? !tile.firstElementChild.textContent.trim()
+          : tile.firstElementChild.textContent.endsWith(file.name));
+        if (index < 0) continue;
+        const [file] = state.files.splice(index, 1);
+        bound.set(tile, {file, box, path: state.path});
+      }
+      if (!state.files.length) stop();
+    };
+    const observer = new MutationObserver(state.bind);
+    const timeout = setTimeout(stop, 15000);
+    observer.observe(document.body, {childList:true, subtree:true});
+  }
+
+  document.addEventListener('change', e => {
+    if (e.isTrusted && e.target.matches?.('input[type=file][multiple][accept="*/*"]'))
+      remember(visibleBox(), e.target.files);
+  }, true);
+  document.addEventListener('paste', e => {
+    if (e.isTrusted && isBox(e.target))
+      remember(e.target, [...e.clipboardData.files].filter(f => f.type.startsWith('image/')));
+  }, true);
+  document.addEventListener('drop', e => {
+    if (!e.isTrusted) return;
+    const boxes = [...document.querySelectorAll('textarea')].filter(isBox);
+    const box = boxes.find(b => b.parentElement.contains(e.target)) ||
+      boxes.find(b => b === document.activeElement) || (boxes.length === 1 && boxes[0]);
+    remember(box, [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')));
+  }, true);
+
+  function encode(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(file);
+    });
+  }
   function reset() {
     clearInterval(timer);
     pending = null;
   }
 
-  function warn() {
+  function warn(message) {
     const status = document.createElement('div');
     status.role = 'status';
-    status.textContent = 'TextCopy could not queue this prompt. Check the tray app and Edge connection.';
+    status.textContent = message || 'TextCopy could not queue this prompt. Check the tray app and Edge connection.';
     status.style.cssText = 'position:fixed;bottom:8px;left:8px;background:#222;color:white;padding:12px;z-index:2147483647';
     document.body.append(status);
     setTimeout(() => status.remove(), 5000);
   }
 
-  function submit() {
-    const {text, submitted, id} = pending;
+  async function submit() {
+    const {text, submitted, id, files, missing} = pending;
     reset();
-    chrome.runtime.sendMessage({kind:'submitted', id, submitted, text})
-      .then(result => { if (!['queued', 'inactive'].includes(result)) warn(); }, warn);
+    // Transfer only after acceptance. One file per native message keeps
+    // large multi-file batches below the browser's message limit.
+    const names = [];
+    let skipped = missing;
+    for (const file of files) {
+      try {
+        const result = await chrome.runtime.sendMessage({
+          kind:'attachment', id, index:names.length, data:await encode(file)
+        });
+        if (result === 'inactive') return;
+        if (result !== 'staged') throw new Error('staging failed');
+        names.push(file.name);
+      } catch { skipped = true; break; }
+    }
+    if (skipped) warn('TextCopy could not copy every attachment. Check the daily note.');
+    if (!text.trim() && !names.length) return;
+    try {
+      const result = await chrome.runtime.sendMessage({kind:'submitted', id, submitted, text, names});
+      if (!['queued', 'inactive'].includes(result)) warn();
+    } catch { warn(); }
   }
 
   function arm(box) {
-    if (!isBox(box) || box.readOnly || !box.value.trim()) return;
+    if (!isBox(box) || box.readOnly) return;
     const initial = box.placeholder === 'What would you like to work on?';
     if (!initial && !session()) return;
+    waiting.get(box)?.bind();
+    const previews = tiles(box);
+    const files = previews.map(tile => bound.get(tile))
+      .filter(entry => entry?.box === box && entry.path === location.pathname)
+      .map(entry => entry.file);
+    if (!box.value.trim() && !previews.length) return;
     reset();
-    pending = {box, initial, path: location.pathname, text: box.value,
+    pending = {box, initial, path: location.pathname, text: box.value, files,
+               missing: previews.length !== files.length,
                id: crypto.randomUUID(), submitted: new Date().toISOString()};
-    const deadline = Date.now() + (initial ? 90000 : 30000);
+    const deadline = Date.now() + (files.length ? 300000 : initial ? 90000 : 30000);
     timer = setInterval(() => {
       if (Date.now() > deadline) return reset();
       if (!initial) {
@@ -63,7 +172,7 @@
   }, true);
   document.addEventListener('click', e => {
     if (!e.isTrusted) return;
-    const box = [...document.querySelectorAll('textarea')].find(isBox);
+    const box = visibleBox();
     if (!box || box === e.target) return;
     // The desktop send button is an unlabelled 32px circle. It is only
     // a candidate until the app confirms by clearing this same composer.
@@ -90,22 +199,4 @@
     else if (e.target.value) reset();
   }, true);
   window.addEventListener('pagehide', reset);
-
-  document.addEventListener('mousedown', e => {
-    selectionBox = e.isTrusted && e.button === 0 && isBox(e.target) ? e.target : null;
-  }, true);
-  document.addEventListener('mouseup', async e => {
-    const box = selectionBox;
-    selectionBox = null;
-    if (!box || !e.isTrusted || e.button !== 0 || document.activeElement !== box) return;
-    const selected = () => box.value.slice(box.selectionStart, box.selectionEnd);
-    const text = selected();
-    if (!text) return;
-    try {
-      // Only a settings query leaves Edge. The selection never enters the note queue.
-      const flag = await chrome.runtime.sendMessage({kind:'selection'});
-      if (flag === 'copy' && document.hasFocus() && document.activeElement === box &&
-          selected() === text && !selectionBox) await navigator.clipboard.writeText(text);
-    } catch { /* The desktop selection watcher can still handle native copy. */ }
-  }, true);
 })();

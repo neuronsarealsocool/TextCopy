@@ -11,7 +11,7 @@ creates an entry for a day without a matching daily note.
 ## Happy Web in Edge
 
 Use the optional [Happy Web extension and Windows host](edge/README.md) to
-capture submitted prompt text and copy highlighted text from the prompt box.
+capture submitted prompts and attachments. The desktop app handles highlighted text.
 
 ## Copyable prompts
 
