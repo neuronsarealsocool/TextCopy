@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.00016
+
+- Add optional Edge integration for the Happy Web fork. Forward submitted prompt text to the daily note and copy selected prompt text to the clipboard.
+
 ## 0.00015
 
 - Add optional copyable code blocks for prompt text, including prompts with nested Markdown examples.

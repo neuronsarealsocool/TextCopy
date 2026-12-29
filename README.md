@@ -8,6 +8,11 @@ adds each submitted prompt to the bottom of that note, separated by a blank line
 `---`, and another blank line. It never creates notes, fills out a template, or
 creates an entry for a day without a matching daily note.
 
+## Happy Web in Edge
+
+Use the optional [Happy Web extension and Windows host](edge/README.md) to
+capture submitted prompt text and copy highlighted text from the prompt box.
+
 ## Copyable prompts
 
 In Settings, enable **Put prompt text in a copyable Obsidian code block** and save.

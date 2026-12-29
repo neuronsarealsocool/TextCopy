@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 import attachments
 
-VERSION = "0.00015"
+VERSION = "0.00016"
 LOG = logging.getLogger(__name__)
 
 
@@ -303,6 +303,7 @@ class Monitor:
     def __init__(self, directory, config, emit=None, now=None):
         directory.mkdir(parents=True, exist_ok=True)
         self.config, self.emit = config, emit or (lambda event: None)
+        self.edge_inbox = directory / "edge-inbox"
         self.paused = False
         self.db = sqlite3.connect(directory / "state.sqlite3", timeout=10)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -483,6 +484,33 @@ class Monitor:
                 errors.append(str(error))
         return errors
 
+    def consume_edge(self):
+        """Take only complete, atomic messages from the opt-in Edge native host."""
+        if not self.edge_inbox.is_dir():
+            return
+        for path in sorted(self.edge_inbox.glob("*.json")):
+            if not re.fullmatch(r"[0-9a-f-]{36}", path.stem):
+                continue
+            try:
+                if path.is_symlink() or path.stat().st_size > 12_000_000:
+                    raise ValueError("Invalid Edge message file")
+                record = json.loads(path.read_bytes())
+                if not isinstance(record, dict) or record.get("kind") != "submitted":
+                    raise ValueError("Unexpected Edge message")
+                text = record.get("text")
+                stamp = parse_time(record.get("submitted"))
+                if (record.get("id") != path.stem or not stamp or
+                        not isinstance(text, str) or not text.strip()):
+                    raise ValueError("Invalid submission")
+                if stamp >= self.started and not self.paused:
+                    # Never interpret pasted paths or file headers as local attachments.
+                    with self.db:
+                        self.queue_prompt(Prompt("Happy Web", "Edge", path.stem, stamp, text))
+                path.unlink()
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                LOG.warning("Invalid Edge message %s", path.stem)
+                path.replace(path.with_suffix(".invalid"))
+
     def poll(self):
         errors = []
         for source, path in self.paths():
@@ -491,6 +519,11 @@ class Monitor:
             except (OSError, ValueError) as error:
                 LOG.warning("Cannot read transcript %s: %s", path, error)
                 errors.append("Cannot read a transcript or daily note; will retry.")
+        try:
+            self.consume_edge()
+        except OSError:
+            LOG.warning("Cannot access Happy Web inbox")
+            errors.append("Happy Web inbox unavailable")
         errors.extend(self.deliver())
         pending = self.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=0").fetchone()[0]
         if errors:
