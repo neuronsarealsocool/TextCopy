@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 import attachments
 
-VERSION = "0.00014"
+VERSION = "0.00015"
 LOG = logging.getLogger(__name__)
 
 
@@ -33,6 +33,7 @@ class Config:
 
     clipboard_notify: bool = False
     copy_selection: bool = False
+    prompt_code_block: bool = False
 
     @classmethod
     def from_dict(cls, values):
@@ -46,7 +47,7 @@ class Config:
         clean["daily_marker"] = str(clean["daily_marker"]).strip()
         if not clean["daily_marker"]:
             raise ValueError("The daily note marker cannot be empty.")
-        for name in ("codex_enabled", "claude_enabled", "notify", "clipboard_notify", "copy_selection"):
+        for name in ("codex_enabled", "claude_enabled", "notify", "clipboard_notify", "copy_selection", "prompt_code_block"):
             if not isinstance(clean[name], bool):
                 raise ValueError(f"{name} must be true or false.")
         return cls(**clean)
@@ -280,6 +281,13 @@ def locked_note(path):
             yield stream
 
 
+def code_block(text):
+    # Keep even Markdown examples inside one copyable block.
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text}\n{fence}"
+
+
 def append_chunk(existing, text, key):
     newline = b"\r\n" if b"\r\n" in existing else b"\n"
     spacing = b"" if existing.endswith(newline * 2) else newline if existing.endswith(newline) else newline * 2
@@ -382,6 +390,8 @@ class Monitor:
                 "SELECT before_size, before_hash, chunk FROM daily_appends WHERE id=?", (key,)).fetchone()
             links = [attachments.save_file(target, name, data) for name, data in self.db.execute(
                 "SELECT name,data FROM pending_files WHERE id=? ORDER BY ordinal", (key,))]
+            if self.config.prompt_code_block and text.strip():
+                text = code_block(text)
             if links:
                 text = "\n\n".join(links + ([text] if text.strip() else []))
             if size is None:

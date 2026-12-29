@@ -194,7 +194,28 @@ class MonitorTests(unittest.TestCase):
             "![first.PNG]", "![report.pdf]", "[notes.txt]", "![sound.mp3]", "![clip.mp4]", "![last.jpg]", "Caption")]
         self.assertEqual(order, sorted(order))
 
+    def test_code_block_preserves_nested_fences_and_attachments(self):
+        note = self.daily()
+        self.config.prompt_code_block = True
+        self.start()
+        text = "  Example \U0001f998\n```python\nprint(1)\n```\n---\n  "
+        self.append(claude(text=[{"type": "text", "text": text}, {"type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"}}]))
+        self.monitor.poll()
+        body = note.read_text(encoding="utf-8")
+        fence = "`" * 4
+        self.assertIn(f".png)\n\n{fence}\n{text}\n{fence}\n\n<!-- textcopy:", body)
+        self.assertEqual(body.count(fence), 2)
+
+    def test_code_block_setting(self):
+        self.assertFalse(Config.from_dict({}).prompt_code_block)
+        cfg = Config(prompt_code_block=True)
+        self.assertTrue(Config.from_dict(cfg.to_dict()).prompt_code_block)
+        with self.assertRaises(ValueError):
+            Config.from_dict({"prompt_code_block": "false"})
+
     def test_attachment_only_and_retry(self):
+        self.config.prompt_code_block = True
         note = self.daily()
         self.start()
         row = claude(text=[{"type": "image", "source": {
@@ -202,6 +223,7 @@ class MonitorTests(unittest.TestCase):
         self.append(row)
         self.append(row)
         self.monitor.poll()
+        self.assertNotIn("```", note.read_text())
         image, = (note.parent / "TextCopy").iterdir()
         self.assertEqual(image.read_bytes(), b"abc")
         self.assertEqual(note.read_text().count("![attachment.png](TextCopy/" + image.name + ")"), 1)

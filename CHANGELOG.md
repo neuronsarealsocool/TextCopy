@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.00015
+
+- Add optional copyable code blocks for prompt text, including prompts with nested Markdown examples.
+
 ## 0.00014
 
 - Place all attachments above the prompt in submission order for new entries.

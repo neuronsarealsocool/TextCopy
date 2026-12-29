@@ -8,6 +8,13 @@ adds each submitted prompt to the bottom of that note, separated by a blank line
 `---`, and another blank line. It never creates notes, fills out a template, or
 creates an entry for a day without a matching daily note.
 
+## Copyable prompts
+
+In Settings, enable **Put prompt text in a copyable Obsidian code block** and save.
+Each new prompt gets its own fenced Markdown block. Use Obsidian's copy button
+in Reading view to copy the text. Attachments stay above the block. This option
+defaults to off and leaves previous entries untouched.
+
 ## Attachments
 
 New submissions can include images, pasted text files, documents, audio and video.

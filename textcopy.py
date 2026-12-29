@@ -106,6 +106,9 @@ class TrayApp:
                   wraplength=530).grid(row=3, column=0, columnspan=3, sticky="w", pady=(14, 0))
         self.codex = tk.BooleanVar(value=config.codex_enabled)
         self.claude = tk.BooleanVar(value=config.claude_enabled)
+        self.prompt_code_block = tk.BooleanVar(value=config.prompt_code_block)
+        ttk.Checkbutton(frame, text="Put prompt text in a copyable Obsidian code block",
+                        variable=self.prompt_code_block).grid(row=4, columnspan=3, sticky="w", pady=(12, 0))
         self.notify = tk.BooleanVar(value=config.notify)
         ttk.Checkbutton(frame, text="Codex Desktop", variable=self.codex).grid(row=5, column=0, sticky="w", pady=(14, 0))
         ttk.Checkbutton(frame, text="Claude Desktop — Code tab", variable=self.claude).grid(row=6, column=0, columnspan=2, sticky="w")
@@ -168,6 +171,7 @@ class TrayApp:
     def save_settings(self):
         try:
             cfg = Config.from_dict({**self.config.to_dict(), "output_dir": self.output.get(),
+                "prompt_code_block": self.prompt_code_block.get(),
                 "codex_enabled": self.codex.get(),
                 "claude_enabled": self.claude.get(), "notify": self.notify.get(),
                 "clipboard_notify": self.clipboard_notify.get(), "copy_selection": self.copy_selection.get()})
