@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.00018
+
+- Update the optional Dot skill to forward ordinary messages and short replies after explicit opt-in, without requiring a keyword. Honor requests to skip or stop.
+- Include a standing instruction and a keyword-free verification step. No desktop behavior changes.
+
 ## 0.00017
 
 - Forward attachments from the Happy Web session composer to existing notes. Preserve preview order and skip removed files.

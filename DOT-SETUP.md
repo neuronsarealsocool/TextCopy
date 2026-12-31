@@ -15,9 +15,9 @@ the skill for each message. Delivery is best effort.
    open Computers, select your computer and review Allow access. This grants Dot local computer access.
 5. Send Dot this standing instruction.
 
-> Remember to use the textcopy-dot local skill for each message I submit in this Dot conversation. Forward my original attachments when available, exact submitted text, original submission timestamp with timezone and stable message ID if available. Exclude replies, drafts and tools. Do not import past messages. Stop when I ask.
+> Save this as a standing custom instruction for my main Dot conversation. Use the textcopy-dot local skill once for every new message I submit, including short replies, questions and attachments, even when I never mention TextCopy. Honor requests to skip a message or stop forwarding before logging that message. Forward my original attachments when available, exact submitted text, original submission timestamp with timezone and stable message ID if available. Exclude replies, drafts and tools. Do not import past messages. Stop when I ask.
 
-Send a unique test message after creating today's daily note. Check that it appears
+After creating today's daily note, send an ordinary message without the skill name, such as “What should I cook tonight?” Check that it appears
 once at the bottom. If missing, ask Dot for the skill result. Queued means waiting
 for the watcher. Skipped means no eligible note existed. Disabled means Codex
 Desktop capture is off. Missing submission times must not be guessed.

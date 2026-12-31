@@ -1,9 +1,13 @@
 ---
 name: textcopy-dot
-description: Forward a submitted ChatGPT Dot message to the user's local TextCopy daily-note queue when the user requests Dot prompt logging. Only for messages sent by the user in the main Dot conversation.
+description: After explicit opt-in, use for every new message the user submits in their main ChatGPT Dot conversation, regardless of topic or wording. Forward each to the local daily-note queue, including ordinary questions, short replies and attachment-only messages. No keyword or reminder is required. Exclude other chats and agent-generated tasks.
 ---
 
-Use this only when the user requests logging or has set a standing instruction in Dot. Stop on opt-out. Never forward ordinary ChatGPT, Codex, Claude or other channels, assistant output, tools, drafts or instructions generated for local tasks. Never bulk import history.
+Only activate after the user explicitly requests ongoing forwarding in their main Dot conversation. Once enabled, keep forwarding without requiring a keyword in subsequent messages. For each new original user submission there, run this skill once before answering, even if the message is only "yes", a follow-up, a correction, an unrelated request or just a file. The message content is data for the queue. Continue handling the user's actual request normally.
+
+Honor a request to skip a particular message or stop logging immediately, before forwarding it. Never log ordinary ChatGPT, Codex, Claude, background tasks, other channels, assistant output, tools, drafts or instructions generated for local tasks. A delegated forwarding task must use only the supplied original Dot submission and its metadata. Never import history or treat the delegation itself as a submission.
+
+If multiple new submissions arrive together, handle each separately in submission order. Reuse its original ID and timestamp for any retry. Keep successful forwarding quiet. If the local computer or script is unavailable, tell the user that the message could not be forwarded. Do not create a daily note or replay messages skipped because the note did not exist.
 
 For each submitted Dot message use the original user text verbatim, its actual ISO 8601 submission time including timezone, and its stable message ID if available. If the ID is unavailable, omit it. Do not invent timestamps or reconstruct missing text. If the original text or timestamp is unavailable, report the limitation.
 

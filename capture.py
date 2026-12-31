@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import attachments
 
-VERSION = "0.00017"
+VERSION = "0.00018"
 LOG = logging.getLogger(__name__)
 
 
