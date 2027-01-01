@@ -179,6 +179,11 @@ class MonitorTests(unittest.TestCase):
     def saved(self):
         return self.monitor.db.execute("SELECT COUNT(*) FROM daily_appends WHERE saved=1").fetchone()[0]
 
+    def test_dot_label(self):
+        from capture import Prompt, conversation_label
+        prompt = Prompt("Dot", "desktop", "test", NOW, "Example")
+        self.assertEqual(conversation_label(self.config, prompt), "**Dot - Main conversation:**")
+
     def test_conversation_names(self):
         import sqlite3
         from contextlib import closing
@@ -191,11 +196,11 @@ class MonitorTests(unittest.TestCase):
         self.append(dict(type="custom-title", sessionId="session-1", customTitle="My\n[[chat]]"))
         self.append(claude())
         self.monitor.poll()
-        self.assertIn(r"**Claude Code - My \[\[chat\]\]**", note.read_text())
+        self.assertIn(r"**Claude Code - My \[\[chat\]\]:**", note.read_text())
         with self.monitor.db:
             self.monitor.queue_prompt(codex_prompt(codex(), META))
         self.monitor.poll()
-        self.assertIn("**Codex Desktop - Project A**", note.read_text())
+        self.assertIn("**Codex Desktop - Project A:**", note.read_text())
         self.assertNotIn("private", note.read_text())
         self.assertFalse(self.monitor.db.execute("SELECT * FROM pending_labels").fetchall())
 
@@ -301,7 +306,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(note.read_bytes().startswith(original))
         text = note.read_text(encoding="utf-8")
         self.assertIn("Codex text 🦘\n```python\npass\n```", text)
-        self.assertIn("\n\n---\n\n**Claude Code - Chat 84097828fc**\n\nClaude text {{date}}", text)
+        self.assertIn("\n\n---\n\n**Claude Code - Chat 84097828fc:**\n\nClaude text {{date}}", text)
 
     def test_headerless_iso_phone_note_accepts_both_sources(self):
         when = datetime.now(timezone.utc) + timedelta(seconds=1)

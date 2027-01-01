@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.00020
+
+- End new conversation labels with a colon for all sources.
+
 ## 0.00019
 
 - Label new prompts with their source and conversation above attachments and code blocks.

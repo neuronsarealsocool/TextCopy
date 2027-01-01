@@ -14,7 +14,7 @@ from contextlib import closing, contextmanager
 
 import attachments
 
-VERSION = "0.00019"
+VERSION = "0.00020"
 LOG = logging.getLogger(__name__)
 
 
@@ -100,7 +100,7 @@ class Prompt:
 def conversation_label(config, prompt, transcript=None, title="", reference=""):
     session = prompt.session_id
     if prompt.app == "Dot":
-        return "**Dot - Main conversation**"
+        return "**Dot - Main conversation:**"
     if prompt.app == "Codex Desktop":
         # threads.title can contain the entire first prompt. Only read the display name.
         db = config.codex_root.parent / "state_5.sqlite"
@@ -142,7 +142,8 @@ def conversation_label(config, prompt, transcript=None, title="", reference=""):
         name = re.sub(r"([\\*_\[\]<>#!~&|$^%=\x60])", r"\\\1", name)
     elif isinstance(reference, str) and reference:
         name = "Chat " + hashlib.sha256(reference.encode("utf8")).hexdigest()[:10]
-    return "**" + prompt.app + (" - " + name if name else "") + "**"
+    label = prompt.app + (" - " + name if name else "")
+    return "**" + label.rstrip(":") + ":**"
 
 
 def codex_metadata(path):
