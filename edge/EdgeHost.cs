@@ -17,6 +17,8 @@ static class EdgeHost {
 
     public class Request {
         public string kind { get; set; }
+        public string conversationId { get; set; }
+        public string conversationTitle { get; set; }
         public string text { get; set; }
         public string id { get; set; }
         public int index { get; set; }

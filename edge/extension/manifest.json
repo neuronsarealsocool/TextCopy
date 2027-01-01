@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TextCopy for Happy Web",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Save submitted Happy Web prompts and attachments to TextCopy.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuiuXM26pJWRbjHha+FDmGuAAwxRIknNAc+cA2B5LqGzDkh1WpoZnyoroDPOqLCxklkp8D6dHT3RJqnZ5YSQYfPViftJFytvrRXy2IFJR30VgVJjOu7zNHCZKL1F18PokYuWI/1YQM0zuKmT/cFa9z2P7HzPhssGoWvyH6Juh9tFDSyFxLEK78IILP4fsy1M/kNaK5KVGRwsisZn3f5clcrcbTkKliJKGJiZ2dXa4jQSQ3BT2cRGXgch/I+vxjpsS8uA7InrGNB6wIt+SZNAMolxojgRDQJHxALkcueiMuq8L/Q4ehkHdNUbJ+gdC7tLm3j7QEOuum4e2yaFF4I1lMwIDAQAB",
   "permissions": [

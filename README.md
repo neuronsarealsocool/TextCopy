@@ -3,6 +3,13 @@
 TextCopy is a Windows tray app that appends **submitted prompts** from **Codex Desktop**
 and the **Code tab of Claude Desktop** to an **existing daily Markdown note**.
 
+New entries show the app and conversation above the attachments and prompt.
+For example, **Codex Desktop - Weeknight recipes**. The label stays outside the
+copyable code block. Conversation names are visible if you publish the note.
+Codex, Claude Code and Happy Web use a short stable chat reference when the
+name is unavailable. The optional Dot skill labels the main Dot conversation.
+Existing entries stay unchanged.
+
 Create your daily note using your usual phone button or Obsidian workflow. TextCopy
 adds each submitted prompt to the bottom of that note, separated by a blank line,
 `---`, and another blank line. It never creates notes, fills out a template, or

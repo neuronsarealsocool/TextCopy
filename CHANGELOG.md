@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.00019
+
+- Label new prompts with their source and conversation above attachments and code blocks.
+- Include Happy Web conversation metadata with Edge extension 1.2.0 and update the Dot bundle.
+
 ## 0.00018
 
 - Update the optional Dot skill to forward ordinary messages and short replies after explicit opt-in, without requiring a keyword. Honor requests to skip or stop.

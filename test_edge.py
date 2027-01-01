@@ -24,13 +24,14 @@ class HappyEdgeTests(unittest.TestCase):
         self.path = self.monitor.edge_inbox / (str(uuid.uuid4()) + '.json')
 
     def send(self, kind='submitted'):
-        self.path.write_text(json.dumps(dict(id=self.path.stem, kind=kind,
+        self.path.write_text(json.dumps(dict(id=self.path.stem, kind=kind, conversationId="private", conversationTitle="Planning",
             submitted=datetime.now(timezone.utc).isoformat(), text='Hello 🦘\nEdge')))
         self.monitor.poll()
 
     def test_delivery_retry_and_code_block(self):
         self.send()
         self.send()
+        self.assertIn("**Happy Web - Planning**\n\n" + chr(96)*3, self.note.read_text(encoding="utf8"))
         self.assertFalse(self.path.exists())
         self.assertEqual(self.note.read_text(encoding='utf8').count('```\nHello 🦘\nEdge\n```'), 1)
 

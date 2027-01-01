@@ -4,7 +4,11 @@ The optional TextCopy extension runs only on https://queued-tablet-2f9v.here.now
 It supports the English Happy Web prompt boxes. No Happy server or mobile changes
 are required. The Windows tray app must be running with its normal data folder.
 
-1. Run TextCopy v0.00017 or later. Set your daily notes folder. Enable
+Version 1.2.0 includes the conversation name from the folder / title header when
+available. Otherwise TextCopy shows a short reference derived from the session ID.
+After upgrading, reload the extension in edge://extensions and refresh Happy Web.
+
+1. Run TextCopy v0.00019 or later. Set your daily notes folder. Enable
    **Copy selected text when I release the left mouse button** for selection copying.
 2. Extract the matching HappyEdge.zip release and run its install.ps1 with
    PowerShell. This copies the extension and native host to
@@ -16,7 +20,7 @@ are required. The Windows tray app must be running with its normal data folder.
    Submit a unique prompt with Enter or Send and check today's existing daily note.
    Clearing a draft manually or making a selection does not submit a prompt.
 
-TextCopy for Happy Web 1.1.0 does not request clipboard access or copy selections.
+TextCopy for Happy Web 1.2.0 does not request clipboard access or copy selections.
 The desktop selection watcher operates independently.
 
 In an existing English-language session, use the file picker or paste or drop

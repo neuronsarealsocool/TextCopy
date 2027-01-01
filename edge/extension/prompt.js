@@ -103,7 +103,28 @@
     setTimeout(() => status.remove(), 5000);
   }
 
+  function conversation() {
+    if (!session()) return {};
+    const conversationId = location.pathname.split('/')[2];
+    // Happy's web header shows folder / conversation in adjacent text nodes.
+    // Never infer the title from a message, the sidebar or the document title.
+    for (const header of document.querySelectorAll('div[style*="z-index"]')) {
+      const style = getComputedStyle(header);
+      if (style.zIndex !== '1000' || style.position !== 'absolute' || style.top !== '0px' ||
+          !header.getClientRects().length || header.closest('[aria-hidden=true]')) continue;
+      for (const sep of header.querySelectorAll('div,span')) {
+        const next = sep.nextElementSibling;
+        if (!sep.childElementCount && sep.textContent.trim() === '/' && sep.previousElementSibling &&
+            next && !next.childElementCount && next.getClientRects().length) {
+          return {conversationId, conversationTitle: next.textContent.trim().slice(0, 200)};
+        }
+      }
+    }
+    return {conversationId};
+  }
+
   async function submit() {
+    const chat = pending.chat ?? conversation();
     const {text, submitted, id, files, missing} = pending;
     reset();
     // Transfer only after acceptance. One file per native message keeps
@@ -123,7 +144,7 @@
     if (skipped) warn('TextCopy could not copy every attachment. Check the daily note.');
     if (!text.trim() && !names.length) return;
     try {
-      const result = await chrome.runtime.sendMessage({kind:'submitted', id, submitted, text, names});
+      const result = await chrome.runtime.sendMessage({kind:'submitted', id, submitted, text, names, ...chat});
       if (!['queued', 'inactive'].includes(result)) warn();
     } catch { warn(); }
   }
@@ -139,7 +160,7 @@
       .map(entry => entry.file);
     if (!box.value.trim() && !previews.length) return;
     reset();
-    pending = {box, initial, path: location.pathname, text: box.value, files,
+    pending = {box, initial, chat: initial ? null : conversation(), path: location.pathname, text: box.value, files,
                missing: previews.length !== files.length,
                id: crypto.randomUUID(), submitted: new Date().toISOString()};
     const deadline = Date.now() + (files.length ? 300000 : initial ? 90000 : 30000);

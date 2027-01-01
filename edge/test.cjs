@@ -10,6 +10,7 @@ const assert=require('node:assert/strict');
  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<textarea placeholder="Type a message ..."></textarea><button style="width:32px;height:32px;border-radius:16px">Go</button>'}));
  await page.goto('https://queued-tablet-2f9v.here.now/session/test');
  await page.evaluate(()=>{
+  document.body.insertAdjacentHTML('beforeend','<div style="position:absolute;top:0;right:0;z-index:1000"><div>Folder</div><div>/</div><div>Test chat</div></div>');
   window.requests=[];
   window.chrome.runtime={sendMessage:async m=>{requests.push(m);return m.kind==='attachment'?'staged':'queued'}};
   const box=document.querySelector('textarea');
@@ -29,6 +30,8 @@ const assert=require('node:assert/strict');
  await box.fill('First message');await page.locator('button').click();
  await page.evaluate(()=>{history.pushState({},'', '/session/new');document.body.insertAdjacentHTML('beforeend','<div style="border-radius:20px">First message</div>')});
  await page.waitForTimeout(500);
+ assert.equal(await page.evaluate(()=>requests[0].conversationTitle),'Test chat');
+ assert.deepEqual(await page.evaluate(()=>requests.map(x=>x.conversationId)),['test','test','new']);
  assert.deepEqual(await page.evaluate(()=>requests.filter(x=>x.kind==='submitted').map(x=>x.text)),['Hello world','Click','First message']);
  await page.evaluate(()=>{
   const picker=document.createElement('input');

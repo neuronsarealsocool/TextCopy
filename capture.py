@@ -10,11 +10,11 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 import attachments
 
-VERSION = "0.00018"
+VERSION = "0.00019"
 LOG = logging.getLogger(__name__)
 
 
@@ -95,6 +95,54 @@ class Prompt:
     def key(self):
         identity = "\0".join((self.app, self.session_id, self.message_id))
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def conversation_label(config, prompt, transcript=None, title="", reference=""):
+    session = prompt.session_id
+    if prompt.app == "Dot":
+        return "**Dot - Main conversation**"
+    if prompt.app == "Codex Desktop":
+        # threads.title can contain the entire first prompt. Only read the display name.
+        db = config.codex_root.parent / "state_5.sqlite"
+        try:
+            with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=.1)) as conn:
+                row = conn.execute("SELECT name FROM threads WHERE id=?", (session,)).fetchone()
+                title = row[0] if row else ""
+        except (OSError, sqlite3.Error):
+            pass
+    elif prompt.app == "Claude Code" and transcript:
+        # Bound reads even when a transcript contains large base64 attachments.
+        auto = custom = ""
+        try:
+            with transcript.open("rb") as stream:
+                end = stream.seek(0, 2)
+                for offset in sorted({0, max(0, end - 524288)}):
+                    stream.seek(offset)
+                    for line in stream.read(524288).splitlines():
+                        if b'"ai-title"' not in line and b'"custom-title"' not in line:
+                            continue
+                        try:
+                            row = json.loads(line)
+                        except (ValueError, UnicodeError):
+                            continue
+                        if not isinstance(row, dict) or row.get("sessionId") != session:
+                            continue
+                        if row.get("type") == "custom-title":
+                            custom = row.get("customTitle")
+                        elif row.get("type") == "ai-title":
+                            auto = row.get("aiTitle")
+            title = custom or auto
+        except OSError:
+            pass
+    if prompt.app != "Happy Web":
+        reference = session
+    name = " ".join(title.split()) if isinstance(title, str) else ""
+    if name:
+        name = name[:120] + ("..." if len(name) > 120 else "")
+        name = re.sub(r"([\\*_\[\]<>#!~&|$^%=\x60])", r"\\\1", name)
+    elif isinstance(reference, str) and reference:
+        name = "Chat " + hashlib.sha256(reference.encode("utf8")).hexdigest()[:10]
+    return "**" + prompt.app + (" - " + name if name else "") + "**"
 
 
 def codex_metadata(path):
@@ -315,6 +363,7 @@ class Monitor:
                 path TEXT PRIMARY KEY, offset INTEGER NOT NULL, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notes (
                 id TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS pending_labels (id TEXT PRIMARY KEY, label TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending_files (
                 id TEXT, ordinal INTEGER, name TEXT, data BLOB, PRIMARY KEY(id, ordinal));
             CREATE TABLE IF NOT EXISTS daily_appends (
@@ -351,7 +400,7 @@ class Monitor:
             for path in self.config.claude_root.glob("*/*.jsonl"):
                 yield "claude", path
 
-    def queue_prompt(self, prompt):
+    def queue_prompt(self, prompt, transcript=None, *, title="", reference=""):
         if (self.db.execute("SELECT 1 FROM notes WHERE id=?", (prompt.key,)).fetchone()
                 or self.db.execute("SELECT 1 FROM daily_appends WHERE id=?", (prompt.key,)).fetchone()):
             return
@@ -371,11 +420,14 @@ class Monitor:
                          "" if saved else prompt.text, saved, reason))
 
         if not saved:
+            label = conversation_label(self.config, prompt, transcript, title, reference)
+            self.db.execute("INSERT INTO pending_labels VALUES (?,?)", (prompt.key, label))
             self.db.executemany("INSERT INTO pending_files VALUES (?,?,?,?)",
                                 ((prompt.key, i, name, data) for i, (name, data) in enumerate(prompt.files)))
 
     def skip(self, key, reason):
         with self.db:
+            self.db.execute("DELETE FROM pending_labels WHERE id=?", (key,))
             self.db.execute("DELETE FROM pending_files WHERE id=?", (key,))
             self.db.execute("UPDATE daily_appends SET saved=2, body='', chunk=NULL, reason=? WHERE id=?", (reason, key))
 
@@ -396,6 +448,9 @@ class Monitor:
                 text = code_block(text)
             if links:
                 text = "\n\n".join(links + ([text] if text.strip() else []))
+            label = self.db.execute("SELECT label FROM pending_labels WHERE id=?", (key,)).fetchone()
+            if label:
+                text = label[0] + "\n\n" + text
             if size is None:
                 size, digest = len(existing), hashlib.sha256(existing).hexdigest()
                 chunk = append_chunk(existing, text, key)
@@ -452,7 +507,7 @@ class Monitor:
                     LOG.warning("Skipping malformed transcript record in %s at %s", path, position)
                     continue
                 if enabled and not self.paused and prompt and prompt.timestamp >= self.started:
-                    self.queue_prompt(prompt)
+                    self.queue_prompt(prompt, path)
             self.db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
                             (str(path), stream.tell(), identity))
 
@@ -473,6 +528,7 @@ class Monitor:
                 if not self.append_existing(key, target, body, timestamp):
                     continue
                 with self.db:
+                    self.db.execute("DELETE FROM pending_labels WHERE id=?", (key,))
                     self.db.execute("DELETE FROM pending_files WHERE id=?", (key,))
                     self.db.execute("UPDATE daily_appends SET saved=1, body='', chunk=NULL WHERE id=?", (key,))
                 self.emit(("saved", target))
@@ -528,7 +584,9 @@ class Monitor:
                         files.append(attachments.attachment(name, part.read_bytes()))
                     text, files = attachments.combine(text, files)
                     with self.db:
-                        self.queue_prompt(Prompt("Happy Web", "Edge", path.stem, stamp, text, files=files))
+                        self.queue_prompt(Prompt("Happy Web", "Edge", path.stem, stamp, text, files=files),
+                                          title=record.get("conversationTitle"),
+                                          reference=record.get("conversationId"))
                 path.unlink()
                 for part in parts:
                     part.unlink(missing_ok=True)
